@@ -13,6 +13,8 @@ async function sql(env, query, params = []) {
   return rows.map((row) => Array.isArray(row) && cols ? Object.fromEntries(cols.map((c, i) => [c, row[i]])) : row);
 }
 
+const table = (env) => sql(env, "CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, body TEXT, updated INTEGER)");
+
 export async function saveChat(env, id, messages) {
   if (!env.TGSTORE_KEY) return;
   const lines = messages.flatMap((m) => m.parts.filter((p) => p.type === "text" && p.text)
@@ -22,17 +24,18 @@ export async function saveChat(env, id, messages) {
   const mark = `${id}:${lines.length}:${body.length}`;
   if ((await env.AGENT_KV.get("saved")) === mark) return;
   try {
-    await sql(env, "CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, title TEXT, body TEXT, updated INTEGER)");
+    await table(env);
     await sql(env, "INSERT OR REPLACE INTO chats (id, title, body, updated) VALUES (?, ?, ?, ?)",
       [id, lines[0].text.slice(0, 60), body, Date.now()]);
     await env.AGENT_KV.put("saved", mark);
   } catch (e) {
-    console.log(e.message); // Saving must never break the chat.
+    return e.message; // Shown to the user, but never breaks the chat.
   }
 }
 
 export async function oldChats(env, id) {
   if (!env.TGSTORE_KEY) throw new Error("Add the TGSTORE_KEY secret in Cloudflare first.");
+  await table(env);
   if (id) return { chat: (await sql(env, "SELECT body FROM chats WHERE id = ?", [id]))[0]?.body || "[]" };
   return { chats: await sql(env, "SELECT id, title, updated FROM chats ORDER BY updated DESC LIMIT 50") };
 }

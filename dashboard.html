@@ -8,50 +8,71 @@
 <meta name="theme-color" content="#000000">
 <script>document.documentElement.dataset.t = localStorage.t || 'dark';</script>
 <style>
-:root{--bg:#000;--text:#fff;--line:#2b2b2b;--soft:#101010;--muted:#999;--bad:#ff6b6b}
-[data-t=light]{--bg:#fff;--text:#000;--line:#dedede;--soft:#f4f4f4;--muted:#666;--bad:#c01818}
+:root{--bg:#000;--card:#141414;--text:#f2f2f2;--line:#242424;--muted:#8a8a8a;--bad:#ff6b6b}
+[data-t=light]{--bg:#fff;--card:#f3f3f3;--text:#111;--line:#e6e6e6;--muted:#6b6b6b;--bad:#c01818}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
-header{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}header b{font-size:18px}
-#state,#used,.muted,#busy{font-size:12px;color:var(--muted)}.grow{flex:1;min-width:0}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
-button,.btn,input,select,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none}
-button{cursor:pointer}button.primary,button.on,.bubble.user{background:var(--text);color:var(--bg);border-color:var(--text)}
-button.danger,.bubble.error{color:var(--bad)}:focus-visible{outline:2px solid var(--text);outline-offset:2px}
-main{flex:1;min-height:0;width:100%;max-width:760px;margin:0 auto}
-section{display:none;height:100%;flex-direction:column;gap:14px;padding:12px 16px;overflow:auto}section.active{display:flex}
-section>*{flex-shrink:0}#msgs,#termOut{flex:1 1 0;min-height:0;overflow:auto}
-#msgs{display:flex;flex-direction:column;gap:12px}
-.bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
-.bubble.user{align-self:flex-end;max-width:86%;padding:10px 14px;border-radius:18px 18px 4px 18px}
-details,.file,#termOut{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0;background:var(--soft)}
-details{font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}textarea{width:100%;resize:vertical}
-.file .row{margin-top:8px}
+body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}header b{font-size:16px}
+.grow{flex:1;min-width:0}#state,#used,.muted{font-size:12px;color:var(--muted)}.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+button,.btn,input,select,textarea{font:inherit;color:var(--text);background:var(--card);border:1px solid transparent;border-radius:10px;padding:8px 12px;text-decoration:none}
+button{cursor:pointer;font-size:14px}button.primary,button.on{background:var(--text);color:var(--bg)}button.danger,.error{color:var(--bad)}
+:focus-visible{outline:2px solid var(--text)}
+main{flex:1;min-height:0;width:100%;max-width:720px;margin:0 auto}
+section{display:none;height:100%;flex-direction:column;gap:12px;padding:12px 16px;overflow:auto}section.active{display:flex}section>*{flex-shrink:0}
+#msgs{flex:1 1 0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:14px}#msgs>*,#reader>*{flex-shrink:0}
+#reader{display:flex;flex-direction:column;gap:14px}
+.user{align-self:flex-end;max-width:85%;background:var(--card);padding:9px 14px;border-radius:18px 18px 4px 18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.answer{white-space:pre-wrap;overflow-wrap:anywhere}
+.code{border:1px solid var(--line);border-radius:10px;margin:8px 0;overflow:hidden}.code button{width:100%;text-align:right;border-radius:0;font-size:12px;padding:4px 10px}
+pre{margin:0;padding:10px;max-height:220px;overflow:auto;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.work{border:1px solid var(--line);border-radius:12px;font-size:13px;color:var(--muted)}
+summary{padding:9px 12px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.work details,.work p{border-top:1px solid var(--line);margin:0}.work p{padding:8px 12px;overflow-wrap:anywhere}
+.composer{display:flex;gap:8px;align-items:flex-end;background:var(--card);border-radius:22px;padding:6px}
+.composer textarea{flex:1;min-width:0;resize:none;border:0;background:none;max-height:120px}.composer button{border-radius:18px;padding:9px 16px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}textarea{width:100%}
+.item{display:block;width:100%;text-align:left;padding:12px 14px}
+.file{background:var(--card);border-radius:12px;padding:10px 12px;overflow-wrap:anywhere}.file .row{margin-top:8px}.file button,.file a{background:var(--bg);font-size:13px}
 label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
-input[type=checkbox]{appearance:none;width:44px;height:26px;border-radius:13px;padding:0;position:relative;flex:none;margin:0;background:var(--line)}
-input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;top:3px;left:3px;background:#fff}
-input[type=checkbox]:checked{background:var(--text)}input[type=checkbox]:checked::after{left:21px;background:var(--bg)}
+input[type=checkbox]{appearance:none;width:42px;height:24px;border-radius:12px;padding:0;position:relative;flex:none;margin:0;background:var(--line)}
+input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;top:2px;left:2px;background:#fff}
+input[type=checkbox]:checked{background:var(--text)}input[type=checkbox]:checked::after{left:20px;background:var(--bg)}
 label.check{flex-direction:row;justify-content:space-between;align-items:center;color:var(--text);font-size:15px}
-.chain{display:flex;flex-direction:column;gap:14px;border-left:2px solid var(--text);padding-left:14px}
-.model{display:flex;flex-direction:column;gap:10px;position:relative}
-.model::before{content:"";position:absolute;left:-20px;top:16px;width:10px;height:10px;border-radius:50%;background:var(--text)}
-nav{display:flex;gap:4px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
-nav button{flex:1;border:0;padding:10px 2px;font-size:13px;color:var(--muted)}nav button.active{background:var(--text);color:var(--bg)}
-#notice{display:none;padding:8px 16px;color:var(--bad);font-size:13px}
+.chain,.model{display:flex;flex-direction:column;gap:10px}
+#termOut{flex:1 1 0;min-height:0;max-height:none;background:var(--card);border-radius:12px}
+nav{display:flex;border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
+nav button{flex:1;background:none;color:var(--muted);padding:10px 2px}nav button.active{color:var(--text);font-weight:700}
+#notice{display:none;padding:6px 16px;color:var(--bad);font-size:13px}
+header{border:0;padding:12px 14px}header b{font-size:17px}
+#menu{background:none;font-size:22px;padding:2px 8px}#power{border-radius:20px;font-size:13px}
+section{padding:12px 20px;gap:16px}#msgs{gap:22px;font-size:16px;line-height:1.65}
+#msgs:empty{display:flex;justify-content:center;align-items:center}
+#msgs:empty::before{content:"Aaj kya banana hai?";font:600 26px/1.3 system-ui,sans-serif;text-align:center}
+#chips{display:none;flex-wrap:wrap;justify-content:center;gap:8px}#msgs:empty~#chips{display:flex}
+#chips button{border-radius:20px;background:none;border-color:var(--line)}
+.work{border:0;background:var(--card)}
+.composer{border-radius:26px;padding:8px 8px 8px 12px;margin-bottom:env(safe-area-inset-bottom)}
+.composer textarea{padding:10px 4px;font-size:16px}
+nav{position:fixed;top:0;bottom:0;left:0;width:250px;z-index:5;flex-direction:column;gap:4px;padding:20px 12px;background:var(--card);border:0;transform:translateX(-100%);transition:transform .2s;visibility:hidden}
+nav.open{transform:none;visibility:visible;box-shadow:0 0 0 100vw rgba(0,0,0,.55)}
+nav button{flex:none;text-align:left;padding:12px 14px;font-size:16px;color:var(--text)}nav button.active{background:var(--bg)}
+.live{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}
+.live div{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.live pre{height:190px}
+.flow{display:flex;flex-direction:column;gap:10px}
 </style>
 </head>
 <body>
-<header><b>Jaat Agent</b><span class="dot" id="dot"></span><span id="state">Checking</span><span class="grow"></span>
-<button id="theme">Theme</button><button id="power">Turn on</button></header>
-<div class="row" style="padding:0 16px"><span id="used"></span></div>
+<header><button id="menu" aria-label="Menu">☰</button><b>Jaat Agent</b><span class="dot" id="dot"></span><span id="state">Checking</span><span class="grow"></span><button id="power">Turn on</button></header>
 <div id="notice"></div>
 <main>
   <section id="chat" class="active">
-    <div class="row"><button id="newTask">New task</button><button id="history">Old chats</button><button id="stopTask" class="danger">Stop</button><span class="grow"></span><span id="busy" style="color:var(--muted)"></span></div>
     <div id="msgs"></div>
-    <div class="row"><textarea id="prompt" class="grow" rows="2" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
+    <div id="chips"><button>Ek website banao</button><button>Ek Python script likho</button><button>Meri files check karo</button></div>
+    <div class="row"><span id="busy" class="muted"></span><span class="grow"></span><span id="used"></span><button id="stopTask" class="danger" hidden>Stop</button></div>
+    <div class="composer"><textarea id="prompt" rows="1" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
   </section>
+  <section id="chats"><b>Chats</b><div id="liveList" class="chain"></div><b>Saved</b><div id="chatList" class="chain"></div><div id="reader"></div></section>
   <section id="files">
     <div class="row"><button class="primary" id="uploadBtn">Upload</button><button id="reload">Refresh</button><button class="danger" id="clearCache">Clear cache</button><input type="file" id="picker" multiple hidden></div>
     <div id="fileList" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -88,10 +109,7 @@ nav button{flex:1;border:0;padding:10px 2px;font-size:13px;color:var(--muted)}na
     <a class="btn" href="/logout">Sign out</a>
   </section>
 </main>
-<nav>
-  <button class="active" data-tab="chat">Chat</button><button data-tab="models">Models</button><button data-tab="files">Files</button>
-  <button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button>
-</nav>
+<nav id="drawer"><button id="newTask">+ New chat</button><button class="active" data-tab="chat">Chat</button><button data-tab="chats">All chats</button><button data-tab="files">Files</button><button data-tab="models">Models</button><button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button><span class="grow"></span><button id="theme">Change theme</button><span class="muted">Version 1</span></nav>
 <script>
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -128,69 +146,168 @@ async function refreshStatus() {
 }
 $('power').onclick = guard(async () => { try { await call('/api/toggle', { on: !on }); } finally { await refreshStatus(); } });
 
-let lastChat = '', polling = false, viewing = false;
+let lastChat = '', polling = false, since = 0, running = false;
+function setRunning(v) {
+  running = v;
+  $('send').disabled = v;
+  $('send').textContent = v ? 'Wait' : 'Send';
+  $('stopTask').hidden = !v;
+}
+const span = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's'; };
+function copyButton(text, label) {
+  const b = el('button', '', label);
+  b.onclick = guard(async () => { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; });
+  return b;
+}
+function answer(text) {
+  const box = el('div', 'answer');
+  text.split('```').forEach((part, i) => {
+    if (i % 2 === 0) return box.append(part.replace(/\*\*/g, ''));
+    const code = part.replace(/^[\w+-]*\n/, ''), wrap = el('div', 'code');
+    wrap.append(copyButton(code, 'Copy code'), el('pre', '', code));
+    box.append(wrap);
+  });
+  return box;
+}
+// Live screen: types out what the agent is writing or running right now.
+let typed = { key: '', n: 0 };
+function liveScreen(step) {
+  let text = step.input;
+  try { const i = JSON.parse(step.input); text = i.content || i.newString || i.command || step.input; } catch {}
+  if (step.status === 'completed' || step.status === 'error') text += '\n\n' + step.output;
+  const box = el('div', 'live'), pre = el('pre');
+  const key = step.tool + step.input.slice(0, 200);
+  if (typed.key !== key) typed = { key, n: 0 };
+  pre.id = 'typing'; pre.full = String(text); pre.textContent = pre.full.slice(0, typed.n);
+  box.append(el('div', '', 'Live: ' + step.tool + ' ' + step.title), pre);
+  return box;
+}
+setInterval(() => {
+  const pre = $('typing');
+  if (!pre || typed.n >= pre.full.length) return;
+  typed.n += Math.ceil((pre.full.length - typed.n) / 80) + 1;
+  pre.textContent = pre.full.slice(0, typed.n);
+  pre.scrollTop = pre.scrollHeight;
+}, 30);
+function render(box, messages, busy) {
+  const open = new Set([...box.querySelectorAll('details[open]')].map((n) => n.dataset.i));
+  const turns = [];
+  messages.forEach((m) => {
+    if (m.role === 'user' || !turns.length) turns.push({ ask: '', start: m.start, end: m.start, parts: [], errors: [] });
+    const t = turns[turns.length - 1];
+    if (m.role === 'user') t.ask = m.parts.map((p) => p.text || '').join('\n');
+    else { t.parts.push(...m.parts); t.end = m.end || t.end; if (m.error) t.errors.push(m.error); }
+  });
+  box.textContent = '';
+  let id = 0;
+  const fold = (cls, title) => {
+    const d = el('details', cls);
+    d.dataset.i = String(id++); d.open = open.has(d.dataset.i);
+    d.append(el('summary', '', title));
+    return d;
+  };
+  turns.forEach((t, n) => {
+    if (t.ask) box.append(el('div', 'user', t.ask));
+    const last = t.parts.map((p) => p.type).lastIndexOf('tool');
+    const steps = t.parts.slice(0, last + 1);
+    const running = busy && n === turns.length - 1;
+    if (running) since = t.start || Date.now();
+    if (steps.length) {
+      const flow = el('div', 'flow');
+      steps.forEach((p) => {
+        if (p.type === 'text') { if (p.text) flow.append(answer(p.text.trim())); return; }
+        const mark = p.status === 'completed' ? '✓ ' : p.status === 'error' ? '✕ ' : '… ';
+        const step = fold('work', mark + p.tool + ' ' + p.title);
+        step.append(el('pre', '', p.input + '\n\n' + p.output));
+        flow.append(step);
+      });
+      const tools = steps.filter((p) => p.type === 'tool');
+      if (running) flow.append(liveScreen(tools[tools.length - 1]));
+      else flow.append(el('span', 'muted', tools.length + ' steps' + (t.end > t.start ? ' in ' + span(t.end - t.start) : '')));
+      box.append(flow);
+    }
+    const text = t.parts.slice(last + 1).map((p) => p.text || '').join('\n').trim();
+    if (text) {
+      const row = el('div', 'row');
+      row.append(copyButton(text, 'Copy'));
+      if (!steps.length && !running && t.start && t.end > t.start) row.append(el('span', 'muted', span(t.end - t.start)));
+      box.append(answer(text), row);
+    }
+    t.errors.forEach((e) => box.append(el('div', 'error', e)));
+  });
+}
 async function refreshChat() {
-  if (!on || polling || viewing) return;
+  if (!on || polling) return;
   polling = true;
   try {
     const d = await call('/api/messages');
-    if (viewing) return;
-    $('busy').textContent = d.busy ? 'Working...' : '';
-    const key = JSON.stringify(d.messages);
+    setRunning(d.busy);
+    if (d.storageError) notice(d.storageError);
+    if (!d.busy) { since = 0; $('busy').textContent = ''; }
+    const key = JSON.stringify([d.messages, d.busy]);
     if (key === lastChat) return;
     lastChat = key;
     const box = $('msgs');
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-    const open = new Set([...box.querySelectorAll('details[open]')].map((n) => n.dataset.i));
-    box.textContent = '';
-    let i = 0;
-    d.messages.forEach((m) => {
-      m.parts.forEach((p) => {
-        if (p.type === 'text') { if (p.text) box.append(el('div', 'bubble ' + (m.role === 'user' ? 'user' : ''), p.text)); return; }
-        const det = el('details');
-        det.dataset.i = String(i++);
-        det.open = open.has(det.dataset.i);
-        det.append(el('summary', '', p.tool + ' - ' + (p.status || '') + (p.title ? ' - ' + p.title : '')), el('pre', '', p.input + '\n\n' + p.output));
-        box.append(det);
-      });
-      if (m.error) box.append(el('div', 'bubble error', m.error));
-    });
+    render(box, d.messages, d.busy);
     if (atEnd) box.scrollTop = box.scrollHeight;
   } catch (e) { $('busy').textContent = ''; } finally { polling = false; }
 }
+setInterval(() => { if (since) $('busy').textContent = 'Working for ' + span(Date.now() - since); }, 1000);
 $('send').onclick = guard(async () => {
-  if (viewing) return notice('You are reading an old chat. Tap New task or Old chats to go back.');
   const text = $('prompt').value.trim();
-  if (!text) return;
+  if (!text || running) return;
   $('send').disabled = true;
   try { await call('/api/chat', { message: text }); $('prompt').value = ''; await refreshChat(); }
-  finally { $('send').disabled = false; }
+  finally { $('send').disabled = running; }
 });
-$('newTask').onclick = guard(async () => { viewing = false; await call('/api/new', {}); lastChat = ''; $('msgs').textContent = ''; });
-$('history').onclick = guard(async () => {
-  viewing = !viewing; lastChat = '';
-  const box = $('msgs');
-  box.textContent = '';
-  if (!viewing) return refreshChat();
-  const d = await call('/api/history').catch((e) => { viewing = false; throw e; });
-  if (!d.chats.length) box.textContent = 'No saved chats yet.';
-  d.chats.forEach((c) => {
-    const b = el('button', '', c.title + ' (' + new Date(Number(c.updated)).toLocaleDateString() + ')');
+$('newTask').onclick = guard(async () => { await call('/api/new', {}); setRunning(false); lastChat = ''; since = 0; $('msgs').textContent = ''; show('chat'); });
+$('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
+const loadLive = guard(async () => {
+  const box = $('liveList');
+  box.textContent = 'Loading...';
+  const d = await call('/api/sessions');
+  box.textContent = d.sessions.length ? '' : 'No open chats.';
+  d.sessions.forEach((c) => {
+    const b = el('button', 'item', c.title);
+    b.append(el('div', 'muted', (c.busy ? 'Running. ' : '') + (c.current ? 'Open now. ' : '') + new Date(c.updated).toLocaleString()));
     b.onclick = guard(async () => {
-      const r = await call('/api/history?id=' + encodeURIComponent(c.id));
-      box.textContent = '';
-      JSON.parse(r.chat).forEach((m) => box.append(el('div', 'bubble ' + (m.role === 'user' ? 'user' : ''), m.text)));
+      await call('/api/open', { id: c.id });
+      setRunning(c.busy); lastChat = ''; since = 0; $('msgs').textContent = '';
+      show('chat'); await refreshChat();
     });
     box.append(b);
   });
 });
-$('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
+const loadChats = guard(async () => {
+  const list = $('chatList');
+  $('reader').textContent = ''; list.textContent = 'Loading...';
+  const d = await call('/api/history').catch((e) => { list.textContent = ''; throw e; });
+  list.textContent = d.chats.length ? '' : 'No saved chats yet.';
+  d.chats.forEach((c) => {
+    const b = el('button', 'item', c.title);
+    b.append(el('div', 'muted', new Date(Number(c.updated)).toLocaleString()));
+    b.onclick = guard(async () => {
+      const r = await call('/api/history?id=' + encodeURIComponent(c.id));
+      list.textContent = '';
+      const back = el('button', '', 'Back to list');
+      back.onclick = loadChats;
+      list.append(back);
+      render($('reader'), JSON.parse(r.chat).map((m) => ({ role: m.role, parts: [{ type: 'text', text: m.text }] })), false);
+    });
+    list.append(b);
+  });
+});
 
 const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 const loadFiles = guard(async () => {
   const d = await call('/api/files');
   const list = $('fileList');
   list.textContent = d.files.length ? '' : 'No files yet.';
+  const temp = (p) => /(^|\/)(tmp|temp|logs?|node_modules|__pycache__|screenshots?)\/|(^|\/)(test|debug|check)[_.-]|\.(log|tmp|bak|pyc)$/i.test(p);
+  const done = el('div', 'chain'), work = el('details');
+  work.append(el('summary', 'muted', 'Working and temp files (' + d.files.filter((f) => temp(f.path)).length + ')'));
+  list.append(done, work);
   d.files.forEach((f) => {
     const card = el('div', 'file'), row = el('div', 'row');
     const get = el('a', 'btn', 'Download');
@@ -208,7 +325,7 @@ const loadFiles = guard(async () => {
     del.onclick = guard(async () => { if (confirm('Delete ' + f.path + '?')) { await call('/api/files/delete', { path: f.path }); loadFiles(); } });
     row.append(view, get, del);
     card.append(el('div', 'name', f.path + '  (' + size(f.size) + ')'), row);
-    list.append(card);
+    (temp(f.path) ? work : done).append(card);
   });
 });
 $('reload').onclick = loadFiles;
@@ -270,7 +387,7 @@ function drawBackups() {
     del.onclick = () => { backups.splice(i, 1); drawBackups(); };
     box.append(test, out, del);
     more.append(el('summary', '', 'Edit'), box);
-    card.append(head, more); list.append(card);
+    card.append(head, more); (temp(f.path) ? work : done).append(card);
   });
 }
 function addBackup(name, baseUrl, toolMode) {
@@ -313,15 +430,21 @@ $('test').onclick = guard(async () => {
   } catch (e) { $('testResult').textContent = e.message; }
 });
 
-document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
-  document.querySelectorAll('nav button, section').forEach((n) => n.classList.remove('active'));
-  b.classList.add('active'); $(b.dataset.tab).classList.add('active');
-  if (b.dataset.tab === 'files') loadFiles();
-});
+function show(tab) {
+  document.querySelectorAll('section').forEach((n) => n.classList.toggle('active', n.id === tab));
+  document.querySelectorAll('nav button').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
+  $('drawer').classList.remove('open');
+  if (tab === 'files') loadFiles();
+  if (tab === 'chats') { loadLive(); loadChats(); }
+}
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.dataset.tab));
+$('menu').onclick = (e) => { e.stopPropagation(); $('drawer').classList.toggle('open'); };
+document.addEventListener('click', (e) => { if (!$('drawer').contains(e.target)) $('drawer').classList.remove('open'); });
+document.querySelectorAll('#chips button').forEach((b) => b.onclick = () => { $('prompt').value = b.textContent; $('prompt').focus(); });
 loadSettings();
 refreshStatus().then(refreshChat);
 setInterval(refreshStatus, 10000);
-setInterval(refreshChat, 3000);
+setInterval(refreshChat, 2000);
 </script>
 </body>
 </html>

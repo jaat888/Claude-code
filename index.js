@@ -15,6 +15,15 @@ const DEFAULTS = {
   primaryOn: true, skip: 2, backups: [],
 };
 
+// Added to the agent rules so the user can follow the work as it happens.
+const NARRATE = `
+
+## Tell the user what you are doing
+- Before every tool call, write one or two short sentences in the same reply: what you just learned and what you will do next.
+- Then call the tool in that same reply. Never stop after only saying what you will do.
+- Write these notes in any language you work best in; English is fine. Keep them short so the work stays the priority.
+`;
+
 export default {
   async fetch(request, env) {
     try {
@@ -64,7 +73,9 @@ async function route(request, env) {
     case "GET /api/messages": return messages(env);
     case "GET /api/history": return json(await oldChats(env, url.searchParams.get("id")));
     case "POST /api/abort": return abort(env);
-    case "POST /api/new": await env.AGENT_KV.delete("session"); return json({ ok: true });
+    case "POST /api/new": return newTask(env);
+    case "GET /api/sessions": return sessions(env);
+    case "POST /api/open": await env.AGENT_KV.put("session", String((await body()).id)); return json({ ok: true });
     case "GET /api/files": return relay(env, "/control/files");
     case "GET /api/files/raw": return download(env, url.searchParams.get("path") || "");
     case "POST /api/files/upload":
@@ -277,7 +288,8 @@ async function buildStart(env, url) {
       },
     },
   };
-  return { config, rules: s.rules, hash: await hmac(JSON.stringify([config, s.rules]), env.SESSION_SECRET) };
+  const rules = s.rules + NARRATE;
+  return { config, rules, hash: await hmac(JSON.stringify([config, rules]), env.SESSION_SECRET) };
 }
 
 // Starts or restarts the agent when needed, for example after the Space slept.
@@ -351,22 +363,48 @@ async function messages(env) {
   if (!r.ok) return json({ error: "Agent is not available" }, 503);
   const cut = (v) => String(typeof v === "string" ? v : JSON.stringify(v ?? "")).slice(0, 4000);
   const all_messages = await r.json();
-  const list = all_messages.slice(-30).map((m) => ({
-    role: m.info.role,
+  const list = all_messages.slice(-80).map((m) => ({
+    role: m.info.role, start: m.info.time?.created, end: m.info.time?.completed,
     error: m.info.error ? cut(m.info.error.data?.message || m.info.error.name) : "",
     parts: m.parts.filter((p) => p.type === "text" || p.type === "tool").map((p) => p.type === "text"
       ? { type: "text", text: p.text }
       : { type: "tool", tool: p.tool, status: p.state?.status, title: p.state?.title || "",
           input: cut(p.state?.input), output: cut(p.state?.output || p.state?.error) }),
   }));
+  let storageError;
   const st = await oc(env, "/session/status");
   const all = st.ok ? await st.json() : {};
   // Show why OpenCode is retrying, otherwise the chat looks stuck.
   if (all[id]?.type === "retry") {
     list.push({ role: "assistant", parts: [], error: `Retry ${all[id].attempt}: ${cut(all[id].message)}` });
   }
-  if (st.ok && (!all[id] || all[id].type === "idle")) await saveChat(env, id, all_messages);
-  return json({ messages: list, busy: !!all[id] && all[id].type !== "idle" });
+  if (st.ok && (!all[id] || all[id].type === "idle")) storageError = await saveChat(env, id, all_messages);
+  return json({ storageError, messages: list, busy: !!all[id] && all[id].type !== "idle" });
+}
+
+// Save the current chat before leaving it. A running task keeps running.
+async function newTask(env) {
+  const id = await env.AGENT_KV.get("session");
+  if (id) {
+    const r = await oc(env, `/session/${id}/message`).catch(() => null);
+    if (r?.ok) await saveChat(env, id, await r.json());
+    await env.AGENT_KV.delete("session");
+  }
+  return json({ ok: true });
+}
+
+// Chats that are still alive in the Space. They can be opened and continued.
+async function sessions(env) {
+  const r = await oc(env, "/session").catch(() => null);
+  if (!r?.ok) return json({ sessions: [] });
+  const st = await oc(env, "/session/status");
+  const busy = st.ok ? await st.json() : {};
+  const current = await env.AGENT_KV.get("session");
+  const list = (await r.json()).filter((s) => !s.parentID)
+    .sort((a, b) => (b.time?.updated || 0) - (a.time?.updated || 0)).slice(0, 30)
+    .map((s) => ({ id: s.id, title: s.title || "Chat", updated: s.time?.updated, current: s.id === current,
+      busy: !!busy[s.id] && busy[s.id].type !== "idle" }));
+  return json({ sessions: list });
 }
 
 async function abort(env) {
