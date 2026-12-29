@@ -316,6 +316,10 @@ async function messages(env) {
   }));
   const st = await oc(env, "/session/status");
   const all = st.ok ? await st.json() : {};
+  // Show why OpenCode is retrying, otherwise the chat looks stuck.
+  if (all[id]?.type === "retry") {
+    list.push({ role: "assistant", parts: [], error: `Retry ${all[id].attempt}: ${cut(all[id].message)}` });
+  }
   return json({ messages: list, busy: !!all[id] && all[id].type !== "idle" });
 }
 
