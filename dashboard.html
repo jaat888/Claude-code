@@ -3,54 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>OpenCode Agent</title>
+<title>Jaat Agent</title>
+<link rel="manifest" href="/manifest.json" crossorigin="use-credentials">
+<meta name="theme-color" content="#000000">
+<script>document.documentElement.dataset.t = localStorage.t || 'dark';</script>
 <style>
-:root{--bg:#0b0c10;--panel:#14161d;--line:#272a35;--text:#eef0f5;--muted:#8d93a5;--accent:#5b7cfa;--ok:#3ecf8e;--bad:#ff6b6b}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
-header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-header b{flex:1}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
-#state{font-size:13px;color:var(--muted)}
-button,.btn,input,select,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;text-decoration:none}
-button{cursor:pointer;background:var(--panel)}
-button.primary{background:var(--accent);border-color:var(--accent);font-weight:600}
-button.on{background:var(--ok);border-color:var(--ok);color:#06150e;font-weight:700}
-button.danger{color:var(--bad)}
-nav{display:flex;background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;border:0;border-radius:0;color:var(--muted);padding:14px}
-nav button.active{color:var(--accent);font-weight:700}
-main{flex:1;min-height:0;width:100%;max-width:860px;margin:0 auto}
-section{display:none;height:100%;flex-direction:column;padding:12px;gap:10px;overflow:auto}
-section.active{display:flex}
-#msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}
-.bubble{padding:10px 13px;border-radius:14px;background:var(--panel);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;max-width:92%}
-.bubble.user{align-self:flex-end;background:var(--accent);border-color:var(--accent)}
-.bubble.error{color:var(--bad)}
-details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;color:var(--muted)}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;font:12px/1.5 ui-monospace,monospace}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.row .grow{flex:1;min-width:0}
-textarea{width:100%;resize:vertical}
-.file{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-.file .name{overflow-wrap:anywhere;margin-bottom:8px}
-.file button,.file a{font-size:13px;padding:6px 10px}
+:root{--bg:#000;--text:#fff;--line:#2b2b2b;--soft:#101010;--muted:#999;--bad:#ff6b6b}
+[data-t=light]{--bg:#fff;--text:#000;--line:#dedede;--soft:#f4f4f4;--muted:#666;--bad:#c01818}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}header b{font-size:18px}
+#state,#used,.muted,#busy{font-size:12px;color:var(--muted)}.grow{flex:1;min-width:0}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+button,.btn,input,select,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none}
+button{cursor:pointer}button.primary,button.on,.bubble.user{background:var(--text);color:var(--bg);border-color:var(--text)}
+button.danger,.bubble.error{color:var(--bad)}:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+main{flex:1;min-height:0;width:100%;max-width:760px;margin:0 auto}
+section{display:none;height:100%;flex-direction:column;gap:14px;padding:12px 16px;overflow:auto}section.active{display:flex}
+section>*{flex-shrink:0}#msgs,#termOut{flex:1 1 0;min-height:0;overflow:auto}
+#msgs{display:flex;flex-direction:column;gap:12px}
+.bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}
+.bubble.user{align-self:flex-end;max-width:86%;padding:10px 14px;border-radius:18px 18px 4px 18px}
+details,.file,#termOut{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0;background:var(--soft)}
+details{font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}textarea{width:100%;resize:vertical}
+.file .row{margin-top:8px}
 label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
-label.check{flex-direction:row;align-items:center;gap:9px;color:var(--text);font-size:15px}
-#termOut{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;margin:0}
-#notice{display:none;padding:8px 14px;background:#2a1c1c;color:#ffb4b4;font-size:13px}
+input[type=checkbox]{appearance:none;width:44px;height:26px;border-radius:13px;padding:0;position:relative;flex:none;margin:0;background:var(--line)}
+input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;top:3px;left:3px;background:#fff}
+input[type=checkbox]:checked{background:var(--text)}input[type=checkbox]:checked::after{left:21px;background:var(--bg)}
+label.check{flex-direction:row;justify-content:space-between;align-items:center;color:var(--text);font-size:15px}
+.chain{display:flex;flex-direction:column;gap:14px;border-left:2px solid var(--text);padding-left:14px}
+.model{display:flex;flex-direction:column;gap:10px;position:relative}
+.model::before{content:"";position:absolute;left:-20px;top:16px;width:10px;height:10px;border-radius:50%;background:var(--text)}
+nav{display:flex;gap:4px;padding:8px 10px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+nav button{flex:1;border:0;padding:10px 2px;font-size:13px;color:var(--muted)}nav button.active{background:var(--text);color:var(--bg)}
+#notice{display:none;padding:8px 16px;color:var(--bad);font-size:13px}
 </style>
 </head>
 <body>
-<header>
-  <b>OpenCode Agent</b><span class="dot" id="dot"></span><span id="state">Checking</span>
-  <button id="power">Turn on</button><a class="btn" href="/logout">Exit</a>
-</header>
+<header><b>Jaat Agent</b><span class="dot" id="dot"></span><span id="state">Checking</span><span class="grow"></span>
+<button id="theme">Theme</button><button id="power">Turn on</button></header>
+<div class="row" style="padding:0 16px"><span id="used"></span></div>
 <div id="notice"></div>
 <main>
   <section id="chat" class="active">
-    <div class="row"><button id="newTask">New task</button><button id="stopTask" class="danger">Stop</button><span class="grow"></span><span id="busy" style="color:var(--muted)"></span></div>
+    <div class="row"><button id="newTask">New task</button><button id="history">Old chats</button><button id="stopTask" class="danger">Stop</button><span class="grow"></span><span id="busy" style="color:var(--muted)"></span></div>
     <div id="msgs"></div>
     <div class="row"><textarea id="prompt" class="grow" rows="2" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
   </section>
@@ -62,24 +60,36 @@ label.check{flex-direction:row;align-items:center;gap:9px;color:var(--text);font
     <pre id="termOut">Run a command in the workspace (60 second limit).</pre>
     <div class="row"><input id="cmd" class="grow" placeholder="ls -la" autocapitalize="off" autocomplete="off"><button class="primary" id="run">Run</button></div>
   </section>
+  <section id="models">
+    <div class="chain">
+      <div class="model">
+        <label class="check">Main model<input type="checkbox" id="primaryOn"></label>
+        <details><summary>Edit main model</summary><div class="model">
+        <label>API type<select id="type"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+        <label>Base URL<input id="baseUrl" placeholder="https://example.com/v1" autocapitalize="off"></label>
+        <label>Model name<input id="model" autocapitalize="off"></label>
+        <label>API key<input id="apiKey" type="password" autocomplete="off"></label>
+        <label>Tool calling<select id="toolMode"><option value="native">Native</option><option value="prompt">Converter</option></select></label>
+        <button id="test">Save and test</button><div id="testResult" class="muted"></div></div></details>
+      </div>
+      <div id="backups" class="chain" style="border:0;padding:0"></div>
+    </div>
+    <div class="row"><button id="addBackup">Add backup</button><button id="addVenice">Add Venice</button></div>
+    <label>After a model fails, skip it for this many requests<input id="skip" type="number" min="0" max="20"></label>
+    <button class="primary save">Save models</button>
+  </section>
   <section id="settings">
-    <label>API type<select id="type"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
-    <label>Base URL (usually ends with /v1)<input id="baseUrl" placeholder="https://example.com/v1" autocapitalize="off"></label>
-    <label>Model name<input id="model" autocapitalize="off"></label>
-    <label>API key<input id="apiKey" type="password" autocomplete="off"></label>
-    <label>Tool calling<select id="toolMode"><option value="native">Native (model supports tools)</option><option value="prompt">Converter (model has no tools)</option></select></label>
-    <button id="test">Save and test model</button>
-    <div id="testResult" style="font-size:13px;color:var(--muted)"></div>
-    <label class="check"><input type="checkbox" id="allowShell">Allow shell commands</label>
-    <label class="check"><input type="checkbox" id="allowEdit">Allow file editing</label>
-    <label class="check"><input type="checkbox" id="allowWeb">Allow web access tools</label>
-    <label>Agent rules (AGENTS.md)<textarea id="rules" rows="6"></textarea></label>
-    <button class="primary" id="save">Save settings</button>
+    <label class="check">Allow shell commands<input type="checkbox" id="allowShell"></label>
+    <label class="check">Allow file editing<input type="checkbox" id="allowEdit"></label>
+    <label class="check">Allow web access<input type="checkbox" id="allowWeb"></label>
+    <label>Agent rules<textarea id="rules" rows="6"></textarea></label>
+    <button class="primary save">Save settings</button>
     <details><summary>Agent log</summary><pre id="log"></pre></details>
+    <a class="btn" href="/logout">Sign out</a>
   </section>
 </main>
 <nav>
-  <button class="active" data-tab="chat">Chat</button><button data-tab="files">Files</button>
+  <button class="active" data-tab="chat">Chat</button><button data-tab="models">Models</button><button data-tab="files">Files</button>
   <button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button>
 </nav>
 <script>
@@ -111,18 +121,20 @@ async function refreshStatus() {
     $('power').className = on ? 'on' : '';
     $('state').textContent = !d.online ? 'Space offline' : !on ? 'Off' : d.ready ? 'Ready' : 'Starting';
     $('dot').style.background = !d.online ? 'var(--bad)' : d.ready && on ? 'var(--ok)' : 'var(--muted)';
+    $('used').textContent = d.used ? 'Last reply: ' + d.used + (d.switched ? '. ' + d.switched : '') : '';
     $('log').textContent = d.log || d.problem || 'No log yet.';
     if (d.problem) notice(d.problem);
   } catch (e) { $('state').textContent = 'Unreachable'; }
 }
 $('power').onclick = guard(async () => { try { await call('/api/toggle', { on: !on }); } finally { await refreshStatus(); } });
 
-let lastChat = '', polling = false;
+let lastChat = '', polling = false, viewing = false;
 async function refreshChat() {
-  if (!on || polling) return;
+  if (!on || polling || viewing) return;
   polling = true;
   try {
     const d = await call('/api/messages');
+    if (viewing) return;
     $('busy').textContent = d.busy ? 'Working...' : '';
     const key = JSON.stringify(d.messages);
     if (key === lastChat) return;
@@ -147,13 +159,31 @@ async function refreshChat() {
   } catch (e) { $('busy').textContent = ''; } finally { polling = false; }
 }
 $('send').onclick = guard(async () => {
+  if (viewing) return notice('You are reading an old chat. Tap New task or Old chats to go back.');
   const text = $('prompt').value.trim();
   if (!text) return;
   $('send').disabled = true;
   try { await call('/api/chat', { message: text }); $('prompt').value = ''; await refreshChat(); }
   finally { $('send').disabled = false; }
 });
-$('newTask').onclick = guard(async () => { await call('/api/new', {}); lastChat = ''; $('msgs').textContent = ''; });
+$('newTask').onclick = guard(async () => { viewing = false; await call('/api/new', {}); lastChat = ''; $('msgs').textContent = ''; });
+$('history').onclick = guard(async () => {
+  viewing = !viewing; lastChat = '';
+  const box = $('msgs');
+  box.textContent = '';
+  if (!viewing) return refreshChat();
+  const d = await call('/api/history').catch((e) => { viewing = false; throw e; });
+  if (!d.chats.length) box.textContent = 'No saved chats yet.';
+  d.chats.forEach((c) => {
+    const b = el('button', '', c.title + ' (' + new Date(Number(c.updated)).toLocaleDateString() + ')');
+    b.onclick = guard(async () => {
+      const r = await call('/api/history?id=' + encodeURIComponent(c.id));
+      box.textContent = '';
+      JSON.parse(r.chat).forEach((m) => box.append(el('div', 'bubble ' + (m.role === 'user' ? 'user' : ''), m.text)));
+    });
+    box.append(b);
+  });
+});
 $('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
 
 const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
@@ -205,36 +235,82 @@ $('run').onclick = guard(async () => {
 });
 $('cmd').onkeydown = (e) => { if (e.key === 'Enter') $('run').click(); };
 
-const TEXT = ['toolMode', 'type', 'baseUrl', 'model', 'rules'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb'];
+const TEXT = ['toolMode', 'type', 'baseUrl', 'model', 'rules', 'skip'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb', 'primaryOn'];
+let backups = [];
+function field(box, b, key, title, type) {
+  const label = el('label', '', title), input = el(key === 'toolMode' ? 'select' : 'input');
+  if (key === 'toolMode') input.append(new Option('Native', 'native'), new Option('Converter', 'prompt'));
+  else { input.type = type || 'text'; input.autocapitalize = 'off'; input.autocomplete = 'off'; }
+  input.value = b[key] || '';
+  if (key === 'apiKey' && b.hasKey) input.placeholder = 'Saved. Leave empty to keep it.';
+  input.oninput = () => b[key] = input.value;
+  label.append(input); box.append(label);
+}
+function drawBackups() {
+  const list = $('backups');
+  list.textContent = '';
+  backups.forEach((b, i) => {
+    const card = el('div', 'model'), head = el('label', 'check', 'Backup ' + (i + 1) + ': ' + b.name), sw = el('input');
+    sw.type = 'checkbox'; sw.checked = b.on;
+    sw.onchange = guard(async () => { b.on = sw.checked; await saveAll(); });
+    head.append(sw);
+    const more = el('details'), box = el('div', 'model');
+    more.open = !b.baseUrl || !b.model;
+    field(box, b, 'name', 'Name'); field(box, b, 'baseUrl', 'Base URL'); field(box, b, 'model', 'Model name');
+    field(box, b, 'apiKey', 'API key', 'password'); field(box, b, 'toolMode', 'Tool calling');
+    const test = el('button', '', 'Save and test'), out = el('div', 'muted'), del = el('button', 'danger', 'Remove');
+    test.onclick = async () => {
+      out.textContent = 'Testing...';
+      try {
+        await saveAll();
+        const d = await call('/api/test-model', { id: b.id });
+        b.toolMode = d.mode; drawBackups(); notice('Backup works: ' + d.mode);
+      } catch (e) { out.textContent = e.message; }
+    };
+    del.onclick = () => { backups.splice(i, 1); drawBackups(); };
+    box.append(test, out, del);
+    more.append(el('summary', '', 'Edit'), box);
+    card.append(head, more); list.append(card);
+  });
+}
+function addBackup(name, baseUrl, toolMode) {
+  backups.push({ id: String(Date.now()), on: true, name, baseUrl, model: '', toolMode });
+  drawBackups();
+}
+$('addBackup').onclick = () => addBackup('Backup', '', 'native');
+$('addVenice').onclick = () => addBackup('Venice', 'https://api.venice.ai/api/v1', 'native');
 const loadSettings = guard(async () => {
   const s = await call('/api/settings');
   TEXT.forEach((k) => $(k).value = s[k]);
   FLAGS.forEach((k) => $(k).checked = s[k]);
+  backups = s.backups; drawBackups();
   $('apiKey').placeholder = s.hasKey ? 'Saved. Leave empty to keep it.' : 'Paste your key';
 });
 async function saveAll() {
-  const data = { apiKey: $('apiKey').value };
+  const data = { apiKey: $('apiKey').value, backups };
   TEXT.forEach((k) => data[k] = $(k).value);
   FLAGS.forEach((k) => data[k] = $(k).checked);
   await call('/api/settings', data);
   $('apiKey').value = '';
 }
-$('save').onclick = guard(async () => {
-  await saveAll();
-  $('save').textContent = 'Saved';
-  setTimeout(() => $('save').textContent = 'Save settings', 1500);
-  await loadSettings();
-});
+$('primaryOn').onchange = guard(saveAll);
+document.querySelectorAll('.save').forEach((b) => b.onclick = guard(async () => {
+  const label = b.textContent;
+  await saveAll(); await loadSettings();
+  b.textContent = 'Saved'; setTimeout(() => b.textContent = label, 1500);
+}));
+$('theme').onclick = () => {
+  const root = document.documentElement;
+  root.dataset.t = localStorage.t = root.dataset.t === 'dark' ? 'light' : 'dark';
+};
 $('test').onclick = guard(async () => {
-  $('test').disabled = true;
   $('testResult').textContent = 'Testing...';
   try {
     await saveAll();
     const d = await call('/api/test-model', {});
     await loadSettings();
-    $('testResult').textContent = d.mode === 'native' ? 'Works with native tool calling.' : 'No native tools. Converter selected.';
+    $('testResult').textContent = 'Works: ' + d.mode;
   } catch (e) { $('testResult').textContent = e.message; }
-  finally { $('test').disabled = false; }
 });
 
 document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {

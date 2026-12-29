@@ -2,6 +2,8 @@
 // The model API key stays here. The Space only receives a proxy token.
 import DASHBOARD from "./dashboard.html";
 import { convert, testModel } from "./converter.js";
+import { runChain } from "./chain.js";
+import { saveChat, oldChats } from "./history.js";
 
 const COOKIE = "oc_session";
 const WEEK = 60 * 60 * 24 * 7;
@@ -10,6 +12,7 @@ const DEFAULTS = {
   type: "openai", toolMode: "native", baseUrl: "", model: "", rules:
     "- Test your work before saying it is done.\n- Never print API keys or secrets.\n",
   allowShell: true, allowEdit: true, allowWeb: true,
+  primaryOn: true, skip: 2, backups: [],
 };
 
 export default {
@@ -31,6 +34,15 @@ async function route(request, env) {
     .filter((k) => !env[k]);
   if (missing.length) return new Response(`Setup incomplete. Missing: ${missing.join(", ")}`, { status: 500 });
 
+  if (path === "/manifest.json") {
+    return json({ name: "Jaat Agent", short_name: "Jaat", start_url: "/", display: "standalone",
+      background_color: "#000000", theme_color: "#000000",
+      icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }] });
+  }
+  if (path === "/icon.svg") {
+    return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#000"/><path d="M28 30l20 20-20 20M52 72h22" fill="none" stroke="#fff" stroke-width="9"/></svg>',
+      { headers: { "content-type": "image/svg+xml" } });
+  }
   if (path.startsWith("/llm/v1/")) return llmProxy(request, env, url);
   if (path.startsWith("/p/") && method === "GET") return preview(env, path);
   if (path === "/login" && method === "POST") return login(request, env);
@@ -47,9 +59,10 @@ async function route(request, env) {
     case "POST /api/toggle": return toggle(env, url, (await body()).on);
     case "GET /api/settings": return getSettings(env);
     case "POST /api/settings": return saveSettings(env, url, await body());
-    case "POST /api/test-model": return runTest(env, url);
+    case "POST /api/test-model": return runTest(env, url, (await body()).id);
     case "POST /api/chat": return chat(env, url, (await body()).message);
     case "GET /api/messages": return messages(env);
+    case "GET /api/history": return json(await oldChats(env, url.searchParams.get("id")));
     case "POST /api/abort": return abort(env);
     case "POST /api/new": await env.AGENT_KV.delete("session"); return json({ ok: true });
     case "GET /api/files": return relay(env, "/control/files");
@@ -111,11 +124,14 @@ async function settings(env) {
 }
 
 const apiKey = async (env) => (await env.AGENT_KV.get("apiKey")) || env.MODEL_API_KEY || "";
+const backupKeys = async (env) => JSON.parse((await env.AGENT_KV.get("backupKeys")) || "{}");
 const llmToken = (env) => hmac("llm-proxy", env.SESSION_SECRET);
 const isOn = async (env) => (await env.AGENT_KV.get("on")) === "true";
 
 async function getSettings(env) {
-  return json({ ...(await settings(env)), hasKey: !!(await apiKey(env)) });
+  const s = await settings(env);
+  const keys = await backupKeys(env);
+  return json({ ...s, hasKey: !!(await apiKey(env)), backups: s.backups.map((b) => ({ ...b, hasKey: !!keys[b.id] })) });
 }
 
 async function saveSettings(env, url, input) {
@@ -126,8 +142,24 @@ async function saveSettings(env, url, input) {
   next.model = String(input.model || "").trim();
   next.rules = String(input.rules || "").slice(0, 20000);
   for (const k of ["allowShell", "allowEdit", "allowWeb"]) next[k] = !!input[k];
-  if (next.baseUrl && !next.baseUrl.startsWith("https://")) return json({ error: "Base URL must start with https://" }, 400);
+  next.primaryOn = input.primaryOn !== false;
+  next.skip = Math.min(20, Math.max(0, Math.floor(Number(input.skip ?? 2)) || 0));
+  const oldKeys = await backupKeys(env);
+  const keys = {};
+  next.backups = (Array.isArray(input.backups) ? input.backups : []).slice(0, 6).map((b) => {
+    const id = String(b.id);
+    const key = String(b.apiKey || "").trim() || oldKeys[id];
+    if (key) keys[id] = key;
+    return { id, on: !!b.on, name: String(b.name || "Backup").slice(0, 40), model: String(b.model || "").trim(),
+      toolMode: b.toolMode === "prompt" ? "prompt" : "native",
+      baseUrl: String(b.baseUrl || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "") };
+  });
+  if ([next, ...next.backups].some((p) => p.baseUrl && !p.baseUrl.startsWith("https://"))) {
+    return json({ error: "Base URL must start with https://" }, 400);
+  }
   await env.AGENT_KV.put("settings", JSON.stringify(next));
+  await env.AGENT_KV.put("backupKeys", JSON.stringify(keys));
+  await env.AGENT_KV.delete("chain");
   if (input.apiKey) await env.AGENT_KV.put("apiKey", String(input.apiKey).trim());
   if (await isOn(env)) await ensureAgent(env, url);
   return json({ ok: true });
@@ -141,6 +173,14 @@ async function llmProxy(request, env, url) {
   if (!["/chat/completions", "/messages", "/models"].includes(rest)) return json({ error: "Path not allowed" }, 404);
   const s = await settings(env);
   const key = await apiKey(env);
+  // Backups need the OpenAI format; Anthropic native (/messages) uses the main model only.
+  if (rest === "/chat/completions" && request.method === "POST") {
+    const keys = await backupKeys(env);
+    const main = { ...s, id: "main", name: "Main", key, on: s.primaryOn };
+    const backups = s.backups.map((b) => ({ ...b, type: "openai", key: keys[b.id] }));
+    const ready = [main, ...backups].filter((p) => p.on && p.baseUrl && p.model && p.key);
+    return runChain(env.AGENT_KV, ready, s.skip, await request.json());
+  }
   if (s.toolMode === "prompt" && rest === "/chat/completions") {
     try {
       return await convert({ ...s, key }, request);
@@ -156,48 +196,25 @@ async function llmProxy(request, env, url) {
   if (key === "none") { /* send no key */ }
   else if (s.type === "anthropic") headers.set("x-api-key", key);
   else headers.set("authorization", `Bearer ${key}`);
-  const init = { method: request.method, headers, redirect: "manual" };
-  if (rest !== "/chat/completions" || request.method !== "POST") {
-    return fetch(s.baseUrl + rest, { ...init, body: request.method === "GET" ? undefined : request.body });
-  }
-  const body = await request.json();
-  const wantsStream = !!body.stream;
-  delete body.stream_options;
-  const resp = await fetch(s.baseUrl + rest, { ...init, body: JSON.stringify({ ...body, stream: false }) });
-  if (!wantsStream || !resp.ok || (resp.headers.get("content-type") || "").includes("event-stream")) return resp;
-  return toStream(await resp.text());
+  return fetch(s.baseUrl + rest, { method: request.method, headers, redirect: "manual",
+    body: request.method === "GET" ? undefined : request.body });
 }
 
-// Some relays fail on streaming requests, so we ask for one full reply and
-// hand it to OpenCode as a stream.
-function toStream(raw) {
-  let data;
-  try { data = JSON.parse(raw); } catch { data = null; }
-  const choice = data?.choices?.[0];
-  if (!choice?.message) return json({ error: { message: `Unexpected model reply: ${raw.slice(0, 300)}` } }, 502);
-  const base = { id: data.id || `chatcmpl-${crypto.randomUUID()}`, object: "chat.completion.chunk",
-    created: data.created || Math.floor(Date.now() / 1000), model: data.model };
-  const delta = { ...choice.message, role: "assistant" };
-  if (delta.tool_calls) delta.tool_calls = delta.tool_calls.map((c, index) => ({ index, ...c }));
-  const chunk = (d, reason, extra) =>
-    `data: ${JSON.stringify({ ...base, ...extra, choices: [{ index: 0, delta: d, finish_reason: reason }] })}\n\n`;
-  const finish = choice.finish_reason || (delta.tool_calls ? "tool_calls" : "stop");
-  return new Response(chunk(delta, null) + chunk({}, finish, data.usage && { usage: data.usage }) + "data: [DONE]\n\n",
-    { headers: { "content-type": "text/event-stream" } });
-}
-
-async function runTest(env, url) {
+async function runTest(env, url, id) {
   const s = await settings(env);
-  const key = await apiKey(env);
-  if (!s.baseUrl || !s.model || !key) return json({ error: "Add base URL, model name and API key first." }, 400);
+  const backup = s.backups.find((b) => b.id === id);
+  const target = backup ? { ...backup, type: "openai" } : s;
+  const key = backup ? (await backupKeys(env))[id] : await apiKey(env);
+  if (!target.baseUrl || !target.model || !key) return json({ error: "Add base URL, model name and API key first." }, 400);
   let mode;
   try {
-    mode = await testModel({ ...s, key });
+    mode = await testModel({ ...target, key });
   } catch (err) {
     return json({ error: err.message }, 502);
   }
   if (!mode) return json({ error: "The model replied but did not call the tool in either mode." }, 422);
-  await env.AGENT_KV.put("settings", JSON.stringify({ ...s, toolMode: mode }));
+  (backup || s).toolMode = mode;
+  await env.AGENT_KV.put("settings", JSON.stringify(s));
   if (await isOn(env)) await ensureAgent(env, url);
   return json({ mode });
 }
@@ -282,7 +299,8 @@ async function status(env, url) {
     const r = await ensureAgent(env, url, st);
     problem = r.error || problem;
   }
-  return json({ on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
+  const chain = JSON.parse((await env.AGENT_KV.get("chain")) || "{}");
+  return json({ used: chain.last || "", switched: chain.problem || "", on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
 }
 
 async function toggle(env, url, on) {
@@ -332,7 +350,8 @@ async function messages(env) {
   const r = await oc(env, `/session/${id}/message`);
   if (!r.ok) return json({ error: "Agent is not available" }, 503);
   const cut = (v) => String(typeof v === "string" ? v : JSON.stringify(v ?? "")).slice(0, 4000);
-  const list = (await r.json()).slice(-30).map((m) => ({
+  const all_messages = await r.json();
+  const list = all_messages.slice(-30).map((m) => ({
     role: m.info.role,
     error: m.info.error ? cut(m.info.error.data?.message || m.info.error.name) : "",
     parts: m.parts.filter((p) => p.type === "text" || p.type === "tool").map((p) => p.type === "text"
@@ -346,6 +365,7 @@ async function messages(env) {
   if (all[id]?.type === "retry") {
     list.push({ role: "assistant", parts: [], error: `Retry ${all[id].attempt}: ${cut(all[id].message)}` });
   }
+  if (st.ok && (!all[id] || all[id].type === "idle")) await saveChat(env, id, all_messages);
   return json({ messages: list, busy: !!all[id] && all[id].type !== "idle" });
 }
 
@@ -426,12 +446,9 @@ function html(body) {
 
 function loginPage(error = "") {
   return html(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:#0b0c10;color:#eef0f5;font:16px system-ui,sans-serif}
-form{width:100%;max-width:340px;background:#14161d;border:1px solid #272a35;border-radius:18px;padding:28px}
-h1{font-size:20px;margin:0 0 18px}input,button{width:100%;padding:13px;border-radius:12px;font:inherit}
-input{background:#0b0c10;color:#fff;border:1px solid #272a35;margin-bottom:12px}
-button{background:#5b7cfa;color:#fff;border:0;font-weight:600}p{color:#ff7b7b;font-size:14px}</style></head><body>
-<form method="post" action="/login"><h1>OpenCode Agent</h1>${error ? `<p>${error}</p>` : ""}
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><script>document.documentElement.dataset.t=localStorage.t||"dark"</script><style>
+:root{--b:#000;--f:#fff}[data-t=light]{--b:#fff;--f:#000}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--b);color:var(--f);font:16px system-ui,sans-serif}form{width:100%;max-width:340px}h1{font-size:32px}input,button{width:100%;padding:14px;border-radius:12px;font:inherit;border:1px solid var(--f);background:var(--b);color:var(--f);margin-bottom:12px}button{background:var(--f);color:var(--b)}</style></head><body>
+<form method="post" action="/login"><h1>Jaat Agent</h1>${error ? `<p>${error}</p>` : ""}
 <input type="password" name="password" placeholder="Password" required autofocus><button>Sign in</button></form></body></html>`);
 }
