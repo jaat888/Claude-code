@@ -1,4 +1,4 @@
-name = "opencode-agent-worker"
+name = "claude-code"
 main = "index.js"
 compatibility_date = "2025-09-01"
 # Lets the model proxy call another Worker on your own account.
