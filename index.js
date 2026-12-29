@@ -1,0 +1,407 @@
+// OpenCode Agent - Cloudflare Worker: login, dashboard, Space relay and model proxy.
+// The model API key stays here. The Space only receives a proxy token.
+import DASHBOARD from "./dashboard.html";
+import { convert, testModel } from "./converter.js";
+
+const COOKIE = "oc_session";
+const WEEK = 60 * 60 * 24 * 7;
+const enc = new TextEncoder();
+const DEFAULTS = {
+  type: "openai", toolMode: "native", baseUrl: "", model: "", rules:
+    "- Test your work before saying it is done.\n- Never print API keys or secrets.\n",
+  allowShell: true, allowEdit: true, allowWeb: true,
+};
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await route(request, env);
+    } catch (err) {
+      return json({ error: String(err?.message || err) }, 500);
+    }
+  },
+};
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method;
+
+  const missing = ["DASHBOARD_PASSWORD", "SESSION_SECRET", "RELAY_SHARED_SECRET", "HF_SPACE_URL", "AGENT_KV"]
+    .filter((k) => !env[k]);
+  if (missing.length) return new Response(`Setup incomplete. Missing: ${missing.join(", ")}`, { status: 500 });
+
+  if (path.startsWith("/llm/v1/")) return llmProxy(request, env, url);
+  if (path.startsWith("/p/") && method === "GET") return preview(env, path);
+  if (path === "/login" && method === "POST") return login(request, env);
+  if (path === "/logout") return redirect(`${COOKIE}=; Max-Age=0`);
+
+  const authed = await isAuthed(request, env);
+  if (path === "/") return authed ? html(DASHBOARD) : loginPage();
+  if (!authed) return json({ error: "Not signed in" }, 401);
+  if (method === "POST" && request.headers.get("origin") !== url.origin) return json({ error: "Bad origin" }, 403);
+
+  const body = () => request.json().catch(() => ({}));
+  switch (`${method} ${path}`) {
+    case "GET /api/status": return status(env, url);
+    case "POST /api/toggle": return toggle(env, url, (await body()).on);
+    case "GET /api/settings": return getSettings(env);
+    case "POST /api/settings": return saveSettings(env, url, await body());
+    case "POST /api/test-model": return runTest(env, url);
+    case "POST /api/chat": return chat(env, url, (await body()).message);
+    case "GET /api/messages": return messages(env);
+    case "POST /api/abort": return abort(env);
+    case "POST /api/new": await env.AGENT_KV.delete("session"); return json({ ok: true });
+    case "GET /api/files": return relay(env, "/control/files");
+    case "GET /api/files/raw": return download(env, url.searchParams.get("path") || "");
+    case "POST /api/files/upload":
+      return relay(env, "/control/files/upload", { method: "POST", body: await request.formData() });
+    case "POST /api/files/delete": return relayJson(env, "/control/files/delete", await body());
+    case "POST /api/preview": return previewLink(env, url, (await body()).path);
+    case "POST /api/exec": return relayJson(env, "/control/exec", await body());
+    case "POST /api/cache/clear": return relayJson(env, "/control/cache/clear", {});
+    default: return json({ error: "Not found" }, 404);
+  }
+}
+
+// ---------- auth ----------
+
+async function hmac(message, secret) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function login(request, env) {
+  const failKey = `fail:${request.headers.get("cf-connecting-ip") || "local"}`;
+  const fails = Number(await env.AGENT_KV.get(failKey)) || 0;
+  if (fails >= 8) return loginPage("Too many attempts. Try again in 15 minutes.");
+  const form = await request.formData().catch(() => null);
+  const given = String(form?.get("password") || "");
+  if (!same(await hmac(given, env.SESSION_SECRET), await hmac(env.DASHBOARD_PASSWORD, env.SESSION_SECRET))) {
+    await env.AGENT_KV.put(failKey, String(fails + 1), { expirationTtl: 900 });
+    return loginPage("Incorrect password.");
+  }
+  const exp = Math.floor(Date.now() / 1000) + WEEK;
+  return redirect(`${COOKIE}=${exp}.${await hmac(`login:${exp}:${env.DASHBOARD_PASSWORD}`, env.SESSION_SECRET)}; Max-Age=${WEEK}`);
+}
+
+async function isAuthed(request, env) {
+  const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)oc_session=(\d+)\.([0-9a-f]+)/);
+  if (!m || Number(m[1]) < Date.now() / 1000) return false;
+  return same(m[2], await hmac(`login:${m[1]}:${env.DASHBOARD_PASSWORD}`, env.SESSION_SECRET));
+}
+
+const redirect = (cookie) => new Response(null, {
+  status: 302,
+  headers: { location: "/", "set-cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Strict` },
+});
+
+// ---------- settings and model proxy ----------
+
+async function settings(env) {
+  return { ...DEFAULTS, ...JSON.parse((await env.AGENT_KV.get("settings")) || "{}") };
+}
+
+const apiKey = async (env) => (await env.AGENT_KV.get("apiKey")) || env.MODEL_API_KEY || "";
+const llmToken = (env) => hmac("llm-proxy", env.SESSION_SECRET);
+const isOn = async (env) => (await env.AGENT_KV.get("on")) === "true";
+
+async function getSettings(env) {
+  return json({ ...(await settings(env)), hasKey: !!(await apiKey(env)) });
+}
+
+async function saveSettings(env, url, input) {
+  const next = await settings(env);
+  next.type = input.type === "anthropic" ? "anthropic" : "openai";
+  next.toolMode = input.toolMode === "prompt" ? "prompt" : "native";
+  next.baseUrl = String(input.baseUrl || "").trim().replace(/\/+$/, "").replace(/\/(chat\/completions|messages)$/, "");
+  next.model = String(input.model || "").trim();
+  next.rules = String(input.rules || "").slice(0, 20000);
+  for (const k of ["allowShell", "allowEdit", "allowWeb"]) next[k] = !!input[k];
+  if (next.baseUrl && !next.baseUrl.startsWith("https://")) return json({ error: "Base URL must start with https://" }, 400);
+  await env.AGENT_KV.put("settings", JSON.stringify(next));
+  if (input.apiKey) await env.AGENT_KV.put("apiKey", String(input.apiKey).trim());
+  if (await isOn(env)) await ensureAgent(env, url);
+  return json({ ok: true });
+}
+
+async function llmProxy(request, env, url) {
+  const given = request.headers.get("x-api-key") || (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!same(given, await llmToken(env))) return json({ error: "Invalid token" }, 401);
+  if (!(await isOn(env))) return json({ error: "Agent is OFF" }, 403);
+  const rest = url.pathname.slice("/llm/v1".length);
+  if (!["/chat/completions", "/messages", "/models"].includes(rest)) return json({ error: "Path not allowed" }, 404);
+  const s = await settings(env);
+  const key = await apiKey(env);
+  if (s.toolMode === "prompt" && rest === "/chat/completions") {
+    try {
+      return await convert({ ...s, key }, request);
+    } catch (err) {
+      return json({ error: { message: err.message } }, err.status || 502);
+    }
+  }
+  const headers = new Headers({ "content-type": "application/json" });
+  for (const h of ["accept", "anthropic-version", "anthropic-beta"]) {
+    if (request.headers.get(h)) headers.set(h, request.headers.get(h));
+  }
+  if (s.type === "anthropic") headers.set("x-api-key", key);
+  else headers.set("authorization", `Bearer ${key}`);
+  return fetch(s.baseUrl + rest, {
+    method: request.method, headers, redirect: "manual",
+    body: request.method === "GET" ? undefined : request.body,
+  });
+}
+
+async function runTest(env, url) {
+  const s = await settings(env);
+  const key = await apiKey(env);
+  if (!s.baseUrl || !s.model || !key) return json({ error: "Add base URL, model name and API key first." }, 400);
+  let mode;
+  try {
+    mode = await testModel({ ...s, key });
+  } catch (err) {
+    return json({ error: err.message }, 502);
+  }
+  if (!mode) return json({ error: "The model replied but did not call the tool in either mode." }, 422);
+  await env.AGENT_KV.put("settings", JSON.stringify({ ...s, toolMode: mode }));
+  if (await isOn(env)) await ensureAgent(env, url);
+  return json({ mode });
+}
+
+// ---------- agent control ----------
+
+function space(env, path, init = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("x-relay-secret", env.RELAY_SHARED_SECRET);
+  return fetch(env.HF_SPACE_URL.replace(/\/+$/, "") + path, { ...init, headers });
+}
+
+const post = (env, path, data) => space(env, path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+});
+
+async function relay(env, path, init) {
+  const resp = await space(env, path, init);
+  const data = await resp.json().catch(() => null);
+  if (!data) return json({ error: "Space is not responding. It may be starting or sleeping." }, 502);
+  if (!resp.ok) return json({ error: data.detail || data.error || "Space error" }, resp.status);
+  return json(data);
+}
+
+const relayJson = (env, path, data) => relay(env, path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data),
+});
+
+async function spaceStatus(env) {
+  try {
+    const r = await space(env, "/control/status");
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function buildStart(env, url) {
+  const s = await settings(env);
+  if (!s.baseUrl || !s.model || !(await apiKey(env))) return null;
+  const allow = (on) => (on ? "allow" : "deny");
+  const config = {
+    $schema: "https://opencode.ai/config.json",
+    model: `mymodel/${s.model}`,
+    small_model: `mymodel/${s.model}`,
+    enabled_providers: ["mymodel"],
+    autoupdate: false,
+    share: "disabled",
+    permission: {
+      "*": "allow", question: "deny",
+      bash: allow(s.allowShell), edit: allow(s.allowEdit),
+      webfetch: allow(s.allowWeb), websearch: allow(s.allowWeb),
+    },
+    provider: {
+      mymodel: {
+        npm: s.type === "anthropic" && s.toolMode === "native" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible",
+        name: "My model",
+        options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env) },
+        models: { [s.model]: { name: s.model, tool_call: true } },
+      },
+    },
+  };
+  return { config, rules: s.rules, hash: await hmac(JSON.stringify([config, s.rules]), env.SESSION_SECRET) };
+}
+
+// Starts or restarts the agent when needed, for example after the Space slept.
+async function ensureAgent(env, url, current) {
+  const start = await buildStart(env, url);
+  if (!start) return { error: "Add base URL, model name and API key in Settings." };
+  const st = current || (await spaceStatus(env));
+  if (!st) return { error: "Space is not responding. It may be starting or sleeping." };
+  if (st.ready && st.config_hash === start.hash) return { ready: true };
+  if (!st.running || st.config_hash !== start.hash) await post(env, "/control/start", start);
+  return { starting: true };
+}
+
+async function status(env, url) {
+  const on = await isOn(env);
+  const st = await spaceStatus(env);
+  let problem = st?.error || "";
+  if (on && st && !st.ready) {
+    const r = await ensureAgent(env, url, st);
+    problem = r.error || problem;
+  }
+  return json({ on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
+}
+
+async function toggle(env, url, on) {
+  await env.AGENT_KV.put("on", on ? "true" : "false");
+  if (on) {
+    const r = await ensureAgent(env, url);
+    if (r.error) return json(r, 409);
+  } else {
+    await post(env, "/control/stop", {});
+  }
+  return json({ on: !!on });
+}
+
+// ---------- chat ----------
+
+const oc = (env, path, data) => data === undefined
+  ? space(env, `/control/opencode${path}`)
+  : post(env, `/control/opencode${path}`, data);
+
+async function chat(env, url, message) {
+  if (!String(message || "").trim()) return json({ error: "Empty message" }, 400);
+  if (!(await isOn(env))) return json({ error: "Agent is OFF. Turn it on first." }, 409);
+  const agent = await ensureAgent(env, url);
+  if (agent.error) return json(agent, 409);
+  if (agent.starting) return json({ error: "Agent is starting. Send again in a minute." }, 503);
+
+  let id = await env.AGENT_KV.get("session");
+  if (id && !(await oc(env, `/session/${id}`)).ok) id = null;
+  if (!id) {
+    const r = await oc(env, "/session", {});
+    id = r.ok ? (await r.json()).id : null;
+    if (!id) return json({ error: "Could not create a session" }, 502);
+    await env.AGENT_KV.put("session", id);
+  }
+  const s = await settings(env);
+  const r = await oc(env, `/session/${id}/prompt_async`, {
+    model: { providerID: "mymodel", modelID: s.model },
+    parts: [{ type: "text", text: String(message) }],
+  });
+  if (!r.ok) return json({ error: "Could not send", detail: (await r.text()).slice(0, 500) }, 502);
+  return json({ ok: true });
+}
+
+async function messages(env) {
+  const id = await env.AGENT_KV.get("session");
+  if (!id) return json({ messages: [], busy: false });
+  const r = await oc(env, `/session/${id}/message`);
+  if (!r.ok) return json({ error: "Agent is not available" }, 503);
+  const cut = (v) => String(typeof v === "string" ? v : JSON.stringify(v ?? "")).slice(0, 4000);
+  const list = (await r.json()).slice(-30).map((m) => ({
+    role: m.info.role,
+    error: m.info.error ? cut(m.info.error.data?.message || m.info.error.name) : "",
+    parts: m.parts.filter((p) => p.type === "text" || p.type === "tool").map((p) => p.type === "text"
+      ? { type: "text", text: p.text }
+      : { type: "tool", tool: p.tool, status: p.state?.status, title: p.state?.title || "",
+          input: cut(p.state?.input), output: cut(p.state?.output || p.state?.error) }),
+  }));
+  const st = await oc(env, "/session/status");
+  const all = st.ok ? await st.json() : {};
+  return json({ messages: list, busy: !!all[id] && all[id].type !== "idle" });
+}
+
+async function abort(env) {
+  const id = await env.AGENT_KV.get("session");
+  if (id) await oc(env, `/session/${id}/abort`, {});
+  return json({ ok: true });
+}
+
+// ---------- files and preview ----------
+
+const TYPES = {
+  html: "text/html; charset=utf-8", css: "text/css", js: "text/javascript", mjs: "text/javascript",
+  json: "application/json", svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  gif: "image/gif", webp: "image/webp", txt: "text/plain; charset=utf-8", md: "text/plain; charset=utf-8",
+};
+
+const rawFile = (env, p) => space(env, `/control/files/raw?path=${encodeURIComponent(p)}`);
+
+async function download(env, p) {
+  const r = await rawFile(env, p);
+  if (!r.ok) return json({ error: "File not found" }, 404);
+  const name = encodeURIComponent(p.split("/").pop());
+  return new Response(r.body, {
+    headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${name}` },
+  });
+}
+
+const folderOf = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "");
+
+// A preview link works for 1 hour, only for the file's folder.
+async function previewLink(env, url, p) {
+  p = String(p || "");
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const dir = folderOf(p);
+  const sig = await hmac(`preview:${exp}:${dir}`, env.SESSION_SECRET);
+  const depth = dir.split("/").length - 1;
+  const encoded = p.split("/").map(encodeURIComponent).join("/");
+  return json({ url: `${url.origin}/p/${exp}.${depth}.${sig}/${encoded}` });
+}
+
+async function preview(env, path) {
+  const m = path.match(/^\/p\/(\d+)\.(\d+)\.([0-9a-f]+)\/(.+)$/);
+  if (!m) return new Response("Not found", { status: 404 });
+  const [, exp, depth, sig, rest] = m;
+  const file = decodeURIComponent(rest);
+  const segments = file.split("/");
+  const dir = segments.slice(0, Number(depth)).map((s) => s + "/").join("");
+  if (segments.includes("..") || Number(exp) < Date.now() / 1000 ||
+      !same(sig, await hmac(`preview:${exp}:${dir}`, env.SESSION_SECRET))) {
+    return new Response("Link expired or invalid", { status: 403 });
+  }
+  const r = await rawFile(env, file);
+  if (!r.ok) return new Response("File not found", { status: 404 });
+  return new Response(r.body, {
+    headers: {
+      "content-type": TYPES[file.split(".").pop().toLowerCase()] || "application/octet-stream",
+      // Sandbox: previewed pages cannot reach the dashboard or its cookie.
+      "content-security-policy": "sandbox allow-scripts allow-forms allow-popups",
+      "access-control-allow-origin": "*",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+// ---------- responses ----------
+
+function json(obj, code = 200) {
+  return new Response(JSON.stringify(obj), { status: code, headers: { "content-type": "application/json" } });
+}
+
+function html(body) {
+  return new Response(body, {
+    headers: { "content-type": "text/html; charset=utf-8", "x-frame-options": "DENY", "cache-control": "no-store" },
+  });
+}
+
+function loginPage(error = "") {
+  return html(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:#0b0c10;color:#eef0f5;font:16px system-ui,sans-serif}
+form{width:100%;max-width:340px;background:#14161d;border:1px solid #272a35;border-radius:18px;padding:28px}
+h1{font-size:20px;margin:0 0 18px}input,button{width:100%;padding:13px;border-radius:12px;font:inherit}
+input{background:#0b0c10;color:#fff;border:1px solid #272a35;margin-bottom:12px}
+button{background:#5b7cfa;color:#fff;border:0;font-weight:600}p{color:#ff7b7b;font-size:14px}</style></head><body>
+<form method="post" action="/login"><h1>OpenCode Agent</h1>${error ? `<p>${error}</p>` : ""}
+<input type="password" name="password" placeholder="Password" required autofocus><button>Sign in</button></form></body></html>`);
+}

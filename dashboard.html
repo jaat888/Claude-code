@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OpenCode Agent</title>
+<style>
+:root{--bg:#0b0c10;--panel:#14161d;--line:#272a35;--text:#eef0f5;--muted:#8d93a5;--accent:#5b7cfa;--ok:#3ecf8e;--bad:#ff6b6b}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+header b{flex:1}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+#state{font-size:13px;color:var(--muted)}
+button,.btn,input,select,textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;text-decoration:none}
+button{cursor:pointer;background:var(--panel)}
+button.primary{background:var(--accent);border-color:var(--accent);font-weight:600}
+button.on{background:var(--ok);border-color:var(--ok);color:#06150e;font-weight:700}
+button.danger{color:var(--bad)}
+nav{display:flex;background:var(--panel);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;color:var(--muted);padding:14px}
+nav button.active{color:var(--accent);font-weight:700}
+main{flex:1;min-height:0;width:100%;max-width:860px;margin:0 auto}
+section{display:none;height:100%;flex-direction:column;padding:12px;gap:10px;overflow:auto}
+section.active{display:flex}
+#msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.bubble{padding:10px 13px;border-radius:14px;background:var(--panel);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;max-width:92%}
+.bubble.user{align-self:flex-end;background:var(--accent);border-color:var(--accent)}
+.bubble.error{color:var(--bad)}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;color:var(--muted)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;font:12px/1.5 ui-monospace,monospace}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row .grow{flex:1;min-width:0}
+textarea{width:100%;resize:vertical}
+.file{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.file .name{overflow-wrap:anywhere;margin-bottom:8px}
+.file button,.file a{font-size:13px;padding:6px 10px}
+label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
+label.check{flex-direction:row;align-items:center;gap:9px;color:var(--text);font-size:15px}
+#termOut{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;margin:0}
+#notice{display:none;padding:8px 14px;background:#2a1c1c;color:#ffb4b4;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <b>OpenCode Agent</b><span class="dot" id="dot"></span><span id="state">Checking</span>
+  <button id="power">Turn on</button><a class="btn" href="/logout">Exit</a>
+</header>
+<div id="notice"></div>
+<main>
+  <section id="chat" class="active">
+    <div class="row"><button id="newTask">New task</button><button id="stopTask" class="danger">Stop</button><span class="grow"></span><span id="busy" style="color:var(--muted)"></span></div>
+    <div id="msgs"></div>
+    <div class="row"><textarea id="prompt" class="grow" rows="2" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
+  </section>
+  <section id="files">
+    <div class="row"><button class="primary" id="uploadBtn">Upload</button><button id="reload">Refresh</button><button class="danger" id="clearCache">Clear cache</button><input type="file" id="picker" multiple hidden></div>
+    <div id="fileList" style="display:flex;flex-direction:column;gap:8px"></div>
+  </section>
+  <section id="terminal">
+    <pre id="termOut">Run a command in the workspace (60 second limit).</pre>
+    <div class="row"><input id="cmd" class="grow" placeholder="ls -la" autocapitalize="off" autocomplete="off"><button class="primary" id="run">Run</button></div>
+  </section>
+  <section id="settings">
+    <label>API type<select id="type"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
+    <label>Base URL (usually ends with /v1)<input id="baseUrl" placeholder="https://example.com/v1" autocapitalize="off"></label>
+    <label>Model name<input id="model" autocapitalize="off"></label>
+    <label>API key<input id="apiKey" type="password" autocomplete="off"></label>
+    <label>Tool calling<select id="toolMode"><option value="native">Native (model supports tools)</option><option value="prompt">Converter (model has no tools)</option></select></label>
+    <button id="test">Save and test model</button>
+    <div id="testResult" style="font-size:13px;color:var(--muted)"></div>
+    <label class="check"><input type="checkbox" id="allowShell">Allow shell commands</label>
+    <label class="check"><input type="checkbox" id="allowEdit">Allow file editing</label>
+    <label class="check"><input type="checkbox" id="allowWeb">Allow web access tools</label>
+    <label>Agent rules (AGENTS.md)<textarea id="rules" rows="6"></textarea></label>
+    <button class="primary" id="save">Save settings</button>
+    <details><summary>Agent log</summary><pre id="log"></pre></details>
+  </section>
+</main>
+<nav>
+  <button class="active" data-tab="chat">Chat</button><button data-tab="files">Files</button>
+  <button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button>
+</nav>
+<script>
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function notice(text) { $('notice').textContent = text || ''; $('notice').style.display = text ? 'block' : 'none'; }
+async function call(path, data) {
+  const opts = data === undefined ? {} : data instanceof FormData ? { method: 'POST', body: data }
+    : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) };
+  const r = await fetch(path, opts);
+  if (r.status === 401) { location.reload(); throw new Error('Signed out'); }
+  const d = await r.json().catch(() => ({ error: 'Request failed' }));
+  if (!r.ok || d.error) throw new Error(d.error || 'Request failed');
+  return d;
+}
+const guard = (fn) => async (...a) => { try { notice(''); await fn(...a); } catch (e) { notice(e.message); } };
+
+let on = false;
+async function refreshStatus() {
+  try {
+    const d = await call('/api/status');
+    on = d.on;
+    $('power').textContent = on ? 'ON' : 'Turn on';
+    $('power').className = on ? 'on' : '';
+    $('state').textContent = !d.online ? 'Space offline' : !on ? 'Off' : d.ready ? 'Ready' : 'Starting';
+    $('dot').style.background = !d.online ? 'var(--bad)' : d.ready && on ? 'var(--ok)' : 'var(--muted)';
+    $('log').textContent = d.log || d.problem || 'No log yet.';
+    if (d.problem) notice(d.problem);
+  } catch (e) { $('state').textContent = 'Unreachable'; }
+}
+$('power').onclick = guard(async () => { try { await call('/api/toggle', { on: !on }); } finally { await refreshStatus(); } });
+
+let lastChat = '', polling = false;
+async function refreshChat() {
+  if (!on || polling) return;
+  polling = true;
+  try {
+    const d = await call('/api/messages');
+    $('busy').textContent = d.busy ? 'Working...' : '';
+    const key = JSON.stringify(d.messages);
+    if (key === lastChat) return;
+    lastChat = key;
+    const box = $('msgs');
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    const open = new Set([...box.querySelectorAll('details[open]')].map((n) => n.dataset.i));
+    box.textContent = '';
+    let i = 0;
+    d.messages.forEach((m) => {
+      m.parts.forEach((p) => {
+        if (p.type === 'text') { if (p.text) box.append(el('div', 'bubble ' + (m.role === 'user' ? 'user' : ''), p.text)); return; }
+        const det = el('details');
+        det.dataset.i = String(i++);
+        det.open = open.has(det.dataset.i);
+        det.append(el('summary', '', p.tool + ' - ' + (p.status || '') + (p.title ? ' - ' + p.title : '')), el('pre', '', p.input + '\n\n' + p.output));
+        box.append(det);
+      });
+      if (m.error) box.append(el('div', 'bubble error', m.error));
+    });
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  } catch (e) { $('busy').textContent = ''; } finally { polling = false; }
+}
+$('send').onclick = guard(async () => {
+  const text = $('prompt').value.trim();
+  if (!text) return;
+  $('send').disabled = true;
+  try { await call('/api/chat', { message: text }); $('prompt').value = ''; await refreshChat(); }
+  finally { $('send').disabled = false; }
+});
+$('newTask').onclick = guard(async () => { await call('/api/new', {}); lastChat = ''; $('msgs').textContent = ''; });
+$('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
+
+const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const loadFiles = guard(async () => {
+  const d = await call('/api/files');
+  const list = $('fileList');
+  list.textContent = d.files.length ? '' : 'No files yet.';
+  d.files.forEach((f) => {
+    const card = el('div', 'file'), row = el('div', 'row');
+    const get = el('a', 'btn', 'Download');
+    get.href = '/api/files/raw?path=' + encodeURIComponent(f.path);
+    const view = el('button', '', 'Preview link');
+    view.onclick = guard(async () => {
+      const r = await call('/api/preview', { path: f.path });
+      const link = el('a', 'btn', 'Open preview');
+      link.href = r.url; link.target = '_blank'; link.rel = 'noopener';
+      const copy = el('button', '', 'Copy link');
+      copy.onclick = guard(async () => { await navigator.clipboard.writeText(r.url); copy.textContent = 'Copied'; });
+      view.replaceWith(link, copy);
+    });
+    const del = el('button', 'danger', 'Delete');
+    del.onclick = guard(async () => { if (confirm('Delete ' + f.path + '?')) { await call('/api/files/delete', { path: f.path }); loadFiles(); } });
+    row.append(view, get, del);
+    card.append(el('div', 'name', f.path + '  (' + size(f.size) + ')'), row);
+    list.append(card);
+  });
+});
+$('reload').onclick = loadFiles;
+$('uploadBtn').onclick = () => $('picker').click();
+$('picker').onchange = guard(async () => {
+  for (const file of $('picker').files) {
+    const fd = new FormData();
+    fd.append('file', file); fd.append('path', file.name);
+    await call('/api/files/upload', fd);
+  }
+  $('picker').value = '';
+  loadFiles();
+});
+$('clearCache').onclick = guard(async () => { if (confirm('Clear cache? The agent will restart.')) await call('/api/cache/clear', {}); });
+
+$('run').onclick = guard(async () => {
+  const command = $('cmd').value.trim();
+  if (!command) return;
+  $('termOut').textContent = '$ ' + command + '\nRunning...';
+  try {
+    const d = await call('/api/exec', { command });
+    $('termOut').textContent = '$ ' + command + '\n' + d.output + '\n[exit ' + d.code + ']';
+  } catch (e) { $('termOut').textContent = e.message; }
+});
+$('cmd').onkeydown = (e) => { if (e.key === 'Enter') $('run').click(); };
+
+const TEXT = ['toolMode', 'type', 'baseUrl', 'model', 'rules'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb'];
+const loadSettings = guard(async () => {
+  const s = await call('/api/settings');
+  TEXT.forEach((k) => $(k).value = s[k]);
+  FLAGS.forEach((k) => $(k).checked = s[k]);
+  $('apiKey').placeholder = s.hasKey ? 'Saved. Leave empty to keep it.' : 'Paste your key';
+});
+async function saveAll() {
+  const data = { apiKey: $('apiKey').value };
+  TEXT.forEach((k) => data[k] = $(k).value);
+  FLAGS.forEach((k) => data[k] = $(k).checked);
+  await call('/api/settings', data);
+  $('apiKey').value = '';
+}
+$('save').onclick = guard(async () => {
+  await saveAll();
+  $('save').textContent = 'Saved';
+  setTimeout(() => $('save').textContent = 'Save settings', 1500);
+  await loadSettings();
+});
+$('test').onclick = guard(async () => {
+  $('test').disabled = true;
+  $('testResult').textContent = 'Testing...';
+  try {
+    await saveAll();
+    const d = await call('/api/test-model', {});
+    await loadSettings();
+    $('testResult').textContent = d.mode === 'native' ? 'Works with native tool calling.' : 'No native tools. Converter selected.';
+  } catch (e) { $('testResult').textContent = e.message; }
+  finally { $('test').disabled = false; }
+});
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button, section').forEach((n) => n.classList.remove('active'));
+  b.classList.add('active'); $(b.dataset.tab).classList.add('active');
+  if (b.dataset.tab === 'files') loadFiles();
+});
+loadSettings();
+refreshStatus().then(refreshChat);
+setInterval(refreshStatus, 10000);
+setInterval(refreshChat, 3000);
+</script>
+</body>
+</html>
