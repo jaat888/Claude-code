@@ -54,7 +54,7 @@ section{padding:12px 20px;gap:16px}#msgs{gap:22px;font-size:16px;line-height:1.6
 .work{border:0;background:var(--card)}
 .composer{border-radius:26px;padding:8px 8px 8px 12px;margin-bottom:env(safe-area-inset-bottom)}
 .composer textarea{padding:10px 4px;font-size:16px}
-nav{position:fixed;top:0;bottom:0;left:0;width:250px;z-index:5;flex-direction:column;gap:4px;padding:20px 12px;background:var(--card);border:0;transform:translateX(-100%);transition:transform .2s;visibility:hidden}
+nav{overflow:auto;position:fixed;top:0;bottom:0;left:0;width:250px;z-index:5;flex-direction:column;gap:4px;padding:20px 12px;background:var(--card);border:0;transform:translateX(-100%);transition:transform .2s;visibility:hidden}
 nav.open{transform:none;visibility:visible;box-shadow:0 0 0 100vw rgba(0,0,0,.55)}
 nav button{flex:none;text-align:left;padding:12px 14px;font-size:16px;color:var(--text)}nav button.active{background:var(--bg)}
 .live{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}
@@ -89,7 +89,6 @@ main{max-width:900px}header{padding:14px 24px}
     <div id="msgs"></div>
     <div id="chips"><button>Ek website banao</button><button>Ek Python script likho</button><button>Meri files check karo</button></div>
     <div class="row"><span id="busy" class="muted"></span><span class="grow"></span><span id="used"></span><button id="stopTask" class="danger" hidden>Stop</button></div>
-    <div id="project" class="row" hidden><button class="primary runProject">▶ Run project</button><button class="zipProject">⬇ Download ZIP</button><button class="shareProject">🔗 Share link</button></div>
     <div class="composer"><textarea id="prompt" rows="1" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
   </section>
   <section id="chats"><b>Chats</b><div id="liveList" class="chain"></div><b>Saved</b><div id="chatList" class="chain"></div><div id="reader"></div></section>
@@ -152,7 +151,7 @@ main{max-width:900px}header{padding:14px 24px}
     <button type="button" class="primary" id="doShare">Publish</button><button>Close</button>
   </form>
 </dialog>
-<nav id="drawer"><button id="newTask">+ New chat</button><button class="active" data-tab="chat">Chat</button><button data-tab="chats">All chats</button><button data-tab="files">Files</button><button data-tab="models">Models</button><button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button><span class="grow"></span><button id="theme">Change theme</button><span class="muted">Version 1</span></nav>
+<nav id="drawer"><button id="newTask">+ New chat</button><button class="active" data-tab="chat">Chat</button><button data-tab="chats">All chats</button><button data-tab="files">Files</button><button data-tab="models">Models</button><button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button><hr style="width:100%;border:0;border-top:1px solid var(--line)"><button class="runProject">▶ Run project</button><button class="zipProject">⬇ Download ZIP</button><button class="shareProject">🔗 Share link</button><span class="grow"></span><button id="theme">Change theme</button><span class="muted">Version 1</span></nav>
 <script>
 const $ = (id) => document.getElementById(id);
 function el(tag, cls, text) {
@@ -301,11 +300,6 @@ async function refreshChat() {
     setRunning(d.busy);
     if (d.storageError) notice(d.storageError);
     if (!d.busy) { since = 0; $('busy').textContent = ''; }
-    if (d.busy) { $('project').hidden = true; checkedProject = false; }
-    else if (!checkedProject) {
-      checkedProject = true;
-      projectFiles().then((f) => $('project').hidden = !f.length).catch(() => checkedProject = false);
-    }
     const key = JSON.stringify([d.messages, d.busy]);
     if (key === lastChat) return;
     lastChat = key;
@@ -394,7 +388,6 @@ const loadFiles = guard(async () => {
 $('reload').onclick = loadFiles;
 
 // Whole project: run it, or download it as one ZIP made in the browser.
-let checkedProject = false;
 async function projectFiles() {
   const d = await call('/api/files');
   const skip = /(^|\/)(node_modules|__pycache__|tmp|screenshots?)\/|\.(log|tmp|pyc)$|^AGENTS\.md$/i;
@@ -634,6 +627,7 @@ function show(tab) {
   if (tab === 'settings') loadSharePass();
   if (tab === 'chats') { loadLive(); loadChats(); }
 }
+document.querySelectorAll('nav .runProject, nav .shareProject').forEach((b) => b.addEventListener('click', () => $('drawer').classList.remove('open')));
 document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.dataset.tab));
 $('menu').onclick = (e) => { e.stopPropagation(); $('drawer').classList.toggle('open'); };
 document.addEventListener('click', (e) => { if (!$('drawer').contains(e.target)) $('drawer').classList.remove('open'); });
