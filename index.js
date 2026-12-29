@@ -156,10 +156,34 @@ async function llmProxy(request, env, url) {
   if (key === "none") { /* send no key */ }
   else if (s.type === "anthropic") headers.set("x-api-key", key);
   else headers.set("authorization", `Bearer ${key}`);
-  return fetch(s.baseUrl + rest, {
-    method: request.method, headers, redirect: "manual",
-    body: request.method === "GET" ? undefined : request.body,
-  });
+  const init = { method: request.method, headers, redirect: "manual" };
+  if (rest !== "/chat/completions" || request.method !== "POST") {
+    return fetch(s.baseUrl + rest, { ...init, body: request.method === "GET" ? undefined : request.body });
+  }
+  const body = await request.json();
+  const wantsStream = !!body.stream;
+  delete body.stream_options;
+  const resp = await fetch(s.baseUrl + rest, { ...init, body: JSON.stringify({ ...body, stream: false }) });
+  if (!wantsStream || !resp.ok || (resp.headers.get("content-type") || "").includes("event-stream")) return resp;
+  return toStream(await resp.text());
+}
+
+// Some relays fail on streaming requests, so we ask for one full reply and
+// hand it to OpenCode as a stream.
+function toStream(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch { data = null; }
+  const choice = data?.choices?.[0];
+  if (!choice?.message) return json({ error: { message: `Unexpected model reply: ${raw.slice(0, 300)}` } }, 502);
+  const base = { id: data.id || `chatcmpl-${crypto.randomUUID()}`, object: "chat.completion.chunk",
+    created: data.created || Math.floor(Date.now() / 1000), model: data.model };
+  const delta = { ...choice.message, role: "assistant" };
+  if (delta.tool_calls) delta.tool_calls = delta.tool_calls.map((c, index) => ({ index, ...c }));
+  const chunk = (d, reason, extra) =>
+    `data: ${JSON.stringify({ ...base, ...extra, choices: [{ index: 0, delta: d, finish_reason: reason }] })}\n\n`;
+  const finish = choice.finish_reason || (delta.tool_calls ? "tool_calls" : "stop");
+  return new Response(chunk(delta, null) + chunk({}, finish, data.usage && { usage: data.usage }) + "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } });
 }
 
 async function runTest(env, url) {
