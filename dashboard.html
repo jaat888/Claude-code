@@ -88,10 +88,13 @@ main{max-width:900px}header{padding:14px 24px}
     <div id="msgs"></div>
     <div id="chips"><button>Ek website banao</button><button>Ek Python script likho</button><button>Meri files check karo</button></div>
     <div class="row"><span id="busy" class="muted"></span><span class="grow"></span><span id="used"></span><button id="stopTask" class="danger" hidden>Stop</button></div>
+    <div id="project" class="row" hidden><button class="primary runProject">▶ Run project</button><button class="zipProject">⬇ Download ZIP</button><button class="shareProject">🔗 Share link</button></div>
     <div class="composer"><textarea id="prompt" rows="1" placeholder="Tell the agent what to do"></textarea><button class="primary" id="send">Send</button></div>
   </section>
   <section id="chats"><b>Chats</b><div id="liveList" class="chain"></div><b>Saved</b><div id="chatList" class="chain"></div><div id="reader"></div></section>
   <section id="files">
+    <div class="row"><button class="primary runProject">▶ Run project</button><button class="zipProject">⬇ Download ZIP</button><button class="shareProject">🔗 Share link</button></div>
+    <div id="siteList" class="chain"></div>
     <div class="row"><button class="primary" id="uploadBtn">Upload</button><button id="reload">Refresh</button><button class="danger" id="clearCache">Clear cache</button><input type="file" id="picker" multiple hidden></div>
     <div id="fileList" style="display:flex;flex-direction:column;gap:8px"></div>
   </section>
@@ -121,6 +124,9 @@ main{max-width:900px}header{padding:14px 24px}
   </section>
   <section id="settings">
     <div class="file"><b>Server usage</b><div id="usage" class="muted">Checking...</div></div>
+    <div class="card"><b>Share link password</b><div id="sharePassState" class="muted"></div>
+      <input id="sharePass" type="password" autocomplete="new-password" placeholder="New password" style="background:var(--bg)">
+      <button id="saveSharePass">Change password</button></div>
     <label class="check">Allow shell commands<input type="checkbox" id="allowShell"></label>
     <label class="check">Allow file editing<input type="checkbox" id="allowEdit"></label>
     <label class="check">Allow web access<input type="checkbox" id="allowWeb"></label>
@@ -130,6 +136,16 @@ main{max-width:900px}header{padding:14px 24px}
     <a class="btn" href="/logout">Sign out</a>
   </section>
 </main>
+<dialog id="share" style="background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:16px;width:min(340px,90vw)">
+  <form class="model" method="dialog">
+    <b>Share link</b>
+    <label>Name (same name updates the same link)<input id="siteName" autocapitalize="off" placeholder="my-game" style="background:var(--bg)"></label>
+    <label>Link stays open for<select id="siteDays" style="background:var(--bg)"><option value="0">Until I stop it</option><option value="1">1 day</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+    <div class="muted">The link opens only with your Share link password (set it in Settings).</div>
+    <div id="shareResult" class="muted" style="overflow-wrap:anywhere"></div>
+    <button type="button" class="primary" id="doShare">Publish</button><button>Close</button>
+  </form>
+</dialog>
 <nav id="drawer"><button id="newTask">+ New chat</button><button class="active" data-tab="chat">Chat</button><button data-tab="chats">All chats</button><button data-tab="files">Files</button><button data-tab="models">Models</button><button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button><span class="grow"></span><button id="theme">Change theme</button><span class="muted">Version 1</span></nav>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -268,6 +284,11 @@ async function refreshChat() {
     setRunning(d.busy);
     if (d.storageError) notice(d.storageError);
     if (!d.busy) { since = 0; $('busy').textContent = ''; }
+    if (d.busy) { $('project').hidden = true; checkedProject = false; }
+    else if (!checkedProject) {
+      checkedProject = true;
+      projectFiles().then((f) => $('project').hidden = !f.length).catch(() => checkedProject = false);
+    }
     const key = JSON.stringify([d.messages, d.busy]);
     if (key === lastChat) return;
     lastChat = key;
@@ -354,6 +375,110 @@ const loadFiles = guard(async () => {
   });
 });
 $('reload').onclick = loadFiles;
+
+// Whole project: run it, or download it as one ZIP made in the browser.
+let checkedProject = false;
+async function projectFiles() {
+  const d = await call('/api/files');
+  const skip = /(^|\/)(node_modules|__pycache__|tmp|screenshots?)\/|\.(log|tmp|pyc)$|^AGENTS\.md$/i;
+  return d.files.filter((f) => !skip.test(f.path));
+}
+function crc32(bytes) {
+  let c = -1;
+  for (const b of bytes) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); }
+  return (c ^ -1) >>> 0;
+}
+function makeZip(files) {
+  const parts = [], index = [];
+  let at = 0, indexSize = 0;
+  const record = (size, fields) => {
+    const v = new DataView(new ArrayBuffer(size));
+    fields.forEach(([pos, n, bytes]) => bytes === 2 ? v.setUint16(pos, n, true) : v.setUint32(pos, n, true));
+    return new Uint8Array(v.buffer);
+  };
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.path), crc = crc32(f.data), n = f.data.length;
+    const local = record(30, [[0, 0x04034b50], [4, 20, 2], [6, 0x800, 2], [12, 33, 2], [14, crc], [18, n], [22, n], [26, name.length, 2]]);
+    const entry = record(46, [[0, 0x02014b50], [4, 20, 2], [6, 20, 2], [8, 0x800, 2], [14, 33, 2], [16, crc], [20, n], [24, n], [28, name.length, 2], [42, at]]);
+    parts.push(local, name, f.data);
+    index.push(entry, name);
+    at += 30 + name.length + n;
+    indexSize += 46 + name.length;
+  }
+  const end = record(22, [[0, 0x06054b50], [8, files.length, 2], [10, files.length, 2], [12, indexSize], [16, at]]);
+  return new Blob([...parts, ...index, end], { type: 'application/zip' });
+}
+document.querySelectorAll('.zipProject').forEach((b) => b.onclick = guard(async () => {
+  const label = b.textContent;
+  b.disabled = true;
+  try {
+    const list = await projectFiles();
+    if (!list.length) throw new Error('No files yet.');
+    const files = [];
+    for (const f of list) {
+      b.textContent = 'Packing ' + (files.length + 1) + '/' + list.length;
+      const r = await fetch('/api/files/raw?path=' + encodeURIComponent(f.path));
+      if (!r.ok) throw new Error('Could not download ' + f.path);
+      files.push({ path: f.path, data: new Uint8Array(await r.arrayBuffer()) });
+    }
+    const a = el('a');
+    a.href = URL.createObjectURL(makeZip(files)); a.download = 'project.zip';
+    document.body.append(a); a.click(); a.remove();
+  } finally { b.textContent = label; b.disabled = false; }
+}));
+const loadSharePass = guard(async () => {
+  const d = await call('/api/share-password');
+  $('sharePassState').textContent = d.set ? 'Password is set. Type a new one to change it.' : 'Not set. Share links stay closed until you set it.';
+});
+$('saveSharePass').onclick = guard(async () => {
+  await call('/api/share-password', { password: $('sharePass').value });
+  $('sharePass').value = '';
+  await loadSharePass();
+  $('sharePassState').textContent = 'Password changed.';
+});
+function linkButtons(url) {
+  const row = el('div', 'row'), open = el('a', 'btn', 'Open'), copy = copyButton(url, 'Copy link');
+  open.href = url; open.target = '_blank'; open.rel = 'noopener';
+  copy.type = 'button';
+  row.append(open, copy);
+  return row;
+}
+const loadSites = guard(async () => {
+  const d = await call('/api/published'), list = $('siteList');
+  list.textContent = '';
+  d.sites.forEach((s) => {
+    const card = el('div', 'card'), row = linkButtons(s.url), stop = el('button', 'danger', 'Stop link');
+    stop.onclick = guard(async () => { if (confirm('Close ' + s.url + '?')) { await call('/api/unpublish', { slug: s.slug }); await loadSites(); } });
+    row.append(stop);
+    card.append(el('b', '', s.slug), el('div', 'muted', s.until ? 'Open till ' + new Date(s.until).toLocaleString() : 'Open until you stop it'), row);
+    list.append(card);
+  });
+});
+document.querySelectorAll('.shareProject').forEach((b) => b.onclick = () => {
+  try { $('siteName').value = localStorage.site || ''; } catch {}
+  $('shareResult').textContent = '';
+  $('share').showModal();
+});
+$('doShare').onclick = async () => {
+  const out = $('shareResult');
+  $('doShare').disabled = true;
+  out.textContent = 'Publishing...';
+  try {
+    const d = await call('/api/publish', { name: $('siteName').value, days: $('siteDays').value });
+    try { localStorage.site = $('siteName').value; } catch {}
+    out.textContent = d.url;
+    out.append(linkButtons(d.url));
+    loadSites();
+  } catch (e) { out.textContent = e.message; }
+  $('doShare').disabled = false;
+};
+document.querySelectorAll('.runProject').forEach((b) => b.onclick = guard(async () => {
+  const pages = (await projectFiles()).map((f) => f.path).filter((p) => /\.html?$/i.test(p));
+  const rank = (p) => p.split('/').length * 2 - (/(^|\/)index\.html$/i.test(p) ? 1 : 0);
+  pages.sort((x, y) => rank(x) - rank(y));
+  if (!pages.length) throw new Error('No HTML page found. Run other programs from the Terminal tab.');
+  location.href = (await call('/api/preview', { path: pages[0] })).url;
+}));
 $('uploadBtn').onclick = () => $('picker').click();
 $('picker').onchange = guard(async () => {
   for (const file of $('picker').files) {
@@ -477,7 +602,8 @@ function show(tab) {
   document.querySelectorAll('nav button').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
   $('drawer').classList.remove('open');
   document.querySelector('header').classList.remove('hide');
-  if (tab === 'files') loadFiles();
+  if (tab === 'files') { loadFiles(); loadSites(); }
+  if (tab === 'settings') loadSharePass();
   if (tab === 'chats') { loadLive(); loadChats(); }
 }
 document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.dataset.tab));

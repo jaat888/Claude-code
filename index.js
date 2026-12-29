@@ -4,6 +4,7 @@ import DASHBOARD from "./dashboard.html";
 import { convert, testModel } from "./converter.js";
 import { runChain } from "./chain.js";
 import { saveChat, oldChats } from "./history.js";
+import { publish, published, unpublish, serve, hasSharePassword, setSharePassword } from "./publish.js";
 
 const COOKIE = "oc_session";
 const KEEP = 60 * 60 * 24 * 365; // stay signed in for a year
@@ -22,6 +23,9 @@ const NARRATE = `
 - Before every tool call, write one or two short sentences in the same reply: what you just learned and what you will do next.
 - Then call the tool in that same reply. Never stop after only saying what you will do.
 - Write these notes in any language you work best in; English is fine. Keep them short so the work stays the priority.
+- Web projects must work when index.html is opened as static files, without a server.
+- Wrap localStorage in try/catch; previews and shared links block it.
+- When the task is finished, tell the user to press "Run project" to try it, "Download ZIP" to get all files and "Share link" to give it to others.
 `;
 
 export default {
@@ -54,6 +58,7 @@ async function route(request, env) {
   }
   if (path.startsWith("/llm/v1/")) return llmProxy(request, env, url);
   if (path.startsWith("/p/") && method === "GET") return preview(env, path);
+  if (path.startsWith("/s/") && (method === "GET" || method === "POST")) return serve(env, request, path);
   if (path === "/login" && method === "POST") return login(request, env);
   if (path === "/logout") return redirect(`${COOKIE}=; Max-Age=0`);
 
@@ -82,6 +87,16 @@ async function route(request, env) {
     case "GET /api/sessions": return sessions(env);
     case "POST /api/open": await env.AGENT_KV.put("session", String((await body()).id)); return json({ ok: true });
     case "GET /api/files": return relay(env, "/control/files");
+    case "GET /api/published": return published(env, url.origin);
+    case "POST /api/publish": return publish(env, url.origin, await body(),
+      async () => {
+        const r = await space(env, "/control/files");
+        if (!r.ok) throw new Error("Space is not responding. It may be starting or sleeping.");
+        return (await r.json()).files;
+      }, (p) => rawFile(env, p));
+    case "GET /api/share-password": return hasSharePassword(env);
+    case "POST /api/share-password": return setSharePassword(env, (await body()).password);
+    case "POST /api/unpublish": return unpublish(env, String((await body()).slug));
     case "GET /api/files/raw": return download(env, url.searchParams.get("path") || "");
     case "POST /api/files/upload":
       return relay(env, "/control/files/upload", { method: "POST", body: await request.formData() });
