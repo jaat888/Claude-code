@@ -60,6 +60,16 @@ nav button{flex:none;text-align:left;padding:12px 14px;font-size:16px;color:var(
 .live div{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
 .live pre{height:190px}
 .flow{display:flex;flex-direction:column;gap:10px}
+.live,.flow,.work{min-width:0;max-width:100%}
+.live div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
+.live pre{height:auto;max-height:28vh}.work pre{max-height:32vh}
+@media (min-width:900px){
+body{padding-left:250px}
+nav{transform:none;visibility:visible;border-right:1px solid var(--line)}nav.open{box-shadow:none}
+#menu{display:none}
+main{max-width:900px}header{padding:14px 24px}
+.live pre{max-height:36vh}button:hover{filter:brightness(1.2)}
+}
 </style>
 </head>
 <body>
@@ -100,6 +110,7 @@ nav button{flex:none;text-align:left;padding:12px 14px;font-size:16px;color:var(
     <button class="primary save">Save models</button>
   </section>
   <section id="settings">
+    <div class="file"><b>Server usage</b><div id="usage" class="muted">Checking...</div></div>
     <label class="check">Allow shell commands<input type="checkbox" id="allowShell"></label>
     <label class="check">Allow file editing<input type="checkbox" id="allowEdit"></label>
     <label class="check">Allow web access<input type="checkbox" id="allowWeb"></label>
@@ -139,6 +150,9 @@ async function refreshStatus() {
     $('power').className = on ? 'on' : '';
     $('state').textContent = !d.online ? 'Space offline' : !on ? 'Off' : d.ready ? 'Ready' : 'Starting';
     $('dot').style.background = !d.online ? 'var(--bad)' : d.ready && on ? 'var(--ok)' : 'var(--muted)';
+    const u = d.stats, gb = (n) => (n / 1073741824).toFixed(1) + ' GB';
+    $('usage').textContent = !d.online ? 'Server offline' : !u ? 'Server on. Update the Space files to see usage.'
+      : `CPU ${u.cpu} of ${u.cores} cores, RAM ${gb(u.ram)} (agent jobs ${gb(u.jobRam)} of ${gb(u.jobMax)}), ${u.files} files ${(u.disk / 1048576).toFixed(1)} MB`;
     $('used').textContent = d.used ? 'Last reply: ' + d.used + (d.switched ? '. ' + d.switched : '') : '';
     $('log').textContent = d.log || d.problem || 'No log yet.';
     if (d.problem) notice(d.problem);
@@ -441,6 +455,10 @@ document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.
 $('menu').onclick = (e) => { e.stopPropagation(); $('drawer').classList.toggle('open'); };
 document.addEventListener('click', (e) => { if (!$('drawer').contains(e.target)) $('drawer').classList.remove('open'); });
 document.querySelectorAll('#chips button').forEach((b) => b.onclick = () => { $('prompt').value = b.textContent; $('prompt').focus(); });
+// Laptop keyboard: Enter sends, Shift+Enter makes a new line.
+$('prompt').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('send').click(); }
+};
 loadSettings();
 refreshStatus().then(refreshChat);
 setInterval(refreshStatus, 10000);

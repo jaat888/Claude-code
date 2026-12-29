@@ -312,7 +312,7 @@ async function status(env, url) {
     problem = r.error || problem;
   }
   const chain = JSON.parse((await env.AGENT_KV.get("chain")) || "{}");
-  return json({ used: chain.last || "", switched: chain.problem || "", on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
+  return json({ stats: st?.stats || null, used: chain.last || "", switched: chain.problem || "", on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
 }
 
 async function toggle(env, url, on) {
