@@ -100,7 +100,7 @@ export async function askPlain({ type, baseUrl, model, key }, { system, messages
   const anthropic = type === "anthropic";
   const headers = { "content-type": "application/json" };
   if (anthropic) Object.assign(headers, { "x-api-key": key, "anthropic-version": "2023-06-01" });
-  else headers.authorization = `Bearer ${key}`;
+  else if (key !== "none") headers.authorization = `Bearer ${key}`;
   const body = anthropic
     ? { model, system, messages, max_tokens: maxTokens || 8192 }
     : { model, messages: system ? [{ role: "system", content: system }, ...messages] : messages, stream: false };
@@ -166,7 +166,7 @@ async function hasNativeTools({ type, baseUrl, model, key }) {
     redirect: "manual",
     headers: anthropic
       ? { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" }
-      : { "content-type": "application/json", authorization: `Bearer ${key}` },
+      : { "content-type": "application/json", ...(key !== "none" && { authorization: `Bearer ${key}` }) },
     body: JSON.stringify({ model, messages: [{ role: "user", content: ASK }],
       tools: anthropic ? PROBE.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })) : PROBE,
       ...(anthropic ? { max_tokens: 500 } : { stream: false }) }),

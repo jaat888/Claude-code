@@ -152,7 +152,9 @@ async function llmProxy(request, env, url) {
   for (const h of ["accept", "anthropic-version", "anthropic-beta"]) {
     if (request.headers.get(h)) headers.set(h, request.headers.get(h));
   }
-  if (s.type === "anthropic") headers.set("x-api-key", key);
+  // "none" as the key means the API needs no authentication.
+  if (key === "none") { /* send no key */ }
+  else if (s.type === "anthropic") headers.set("x-api-key", key);
   else headers.set("authorization", `Bearer ${key}`);
   return fetch(s.baseUrl + rest, {
     method: request.method, headers, redirect: "manual",
