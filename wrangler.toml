@@ -8,4 +8,4 @@ keep_vars = true
 
 [[kv_namespaces]]
 binding = "AGENT_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "fc96cb47a5434e5f9a14f53dbb510fd5"
