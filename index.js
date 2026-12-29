@@ -258,10 +258,10 @@ async function runTest(env, url, id) {
   const s = await settings(env);
   if (id === "vireonix") {
     try {
-      const mode = await testModel(spaceModel(env, s));
+      const { mode, note } = await testModel(spaceModel(env, s));
       if (!mode) return json({ error: "It replied but did not call the tool." }, 422);
       await env.AGENT_KV.put("settings", JSON.stringify({ ...s, vireonixMode: mode }));
-      return json({ mode });
+      return json({ mode, note });
     } catch (err) {
       return json({ error: explain(err) }, 502);
     }
@@ -270,9 +270,9 @@ async function runTest(env, url, id) {
   const target = backup ? { ...backup, type: "openai" } : s;
   const key = backup ? (await backupKeys(env))[id] : await apiKey(env);
   if (!target.baseUrl || !target.model || !key) return json({ error: "Add base URL, model name and API key first." }, 400);
-  let mode;
+  let mode, note;
   try {
-    mode = await testModel({ ...target, key });
+    ({ mode, note } = await testModel({ ...target, key }));
   } catch (err) {
     return json({ error: explain(err) }, 502);
   }
@@ -280,7 +280,7 @@ async function runTest(env, url, id) {
   (backup || s).toolMode = mode;
   await env.AGENT_KV.put("settings", JSON.stringify(s));
   if (await isOn(env)) await ensureAgent(env, url);
-  return json({ mode });
+  return json({ mode, note });
 }
 
 // Plain words for the usual model API errors, then a short piece of what the API said.
@@ -382,7 +382,7 @@ async function status(env, url) {
     problem = r.error || problem;
   }
   const chain = JSON.parse((await env.AGENT_KV.get("chain")) || "{}");
-  return json({ stats: st?.stats || null, used: chain.last || "", switched: chain.problem || "", on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
+  return json({ waited: st?.starting_for || 0, stats: st?.stats || null, used: chain.last || "", switched: chain.problem || "", on, online: !!st, ready: !!st?.ready, problem, log: st?.log || "" });
 }
 
 async function toggle(env, url, on) {

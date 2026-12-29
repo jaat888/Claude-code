@@ -171,14 +171,27 @@ async function hasNativeTools({ type, baseUrl, model, key, headers: extra }) {
       tools: anthropic ? PROBE.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })) : PROBE,
       ...(anthropic ? { max_tokens: 500 } : { stream: false }) }),
   });
-  const d = await resp.json().catch(() => null);
-  if (!resp.ok || !d) return false;
-  return anthropic ? !!d.content?.some((p) => p.type === "tool_use") : !!d.choices?.[0]?.message?.tool_calls?.length;
+  const raw = await resp.text();
+  if (!resp.ok) return { yes: false, note: `${resp.status}: ${raw.slice(0, 200)}` };
+  // Some servers stream even when asked not to.
+  const stream = /^\s*(data|event):/.test(raw);
+  const items = (stream ? raw.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)) : [raw])
+    .map((t) => { try { return JSON.parse(t); } catch { return null; } }).filter(Boolean);
+  const yes = items.some((d) => anthropic
+    ? d.content?.some?.((p) => p.type === "tool_use") || d.content_block?.type === "tool_use"
+    : d.choices?.[0]?.message?.tool_calls?.length || d.choices?.[0]?.delta?.tool_calls?.length);
+  return { yes: !!yes, note: yes ? "" : `It answered without calling the tool: ${raw.slice(0, 200)}` };
 }
 
-// Returns the mode that works: "native", "prompt" or null.
+// Returns the mode that works ("native", "prompt" or null) and why native did not.
 export async function testModel(upstream) {
-  if (await hasNativeTools(upstream)) return "native";
+  let note = "";
+  // "auto" routers pick a different model each time, so try more than once.
+  for (let i = 0; i < 3; i++) {
+    const native = await hasNativeTools(upstream);
+    if (native.yes) return { mode: "native", note: "" };
+    note = native.note;
+  }
   const reply = await askPlain(upstream, toPlain([{ role: "user", content: ASK }], PROBE), 500);
-  return parseReply(reply, PROBE).calls.length ? "prompt" : null;
+  return { mode: parseReply(reply, PROBE).calls.length ? "prompt" : null, note };
 }

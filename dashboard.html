@@ -163,7 +163,8 @@ function el(tag, cls, text) {
 }
 // Red messages close after 8 seconds, or at once when tapped.
 let noticeTimer, lastProblem = '';
-function notice(text) {
+function notice(text, ok) {
+  $('notice').style.color = ok ? 'var(--text)' : '';
   clearTimeout(noticeTimer);
   $('notice').textContent = text ? text + '  ✕' : '';
   $('notice').style.display = text ? 'block' : 'none';
@@ -181,13 +182,15 @@ async function call(path, data) {
 const guard = (fn) => async (...a) => { try { notice(''); await fn(...a); } catch (e) { notice(e.message); } };
 
 let on = false;
+const modeText = (d) => d.mode === 'native' ? 'Tool calling: Native.' : 'Tool calling: Converter. Native did not work: ' + (d.note || 'no reason given');
 async function refreshStatus() {
   try {
     const d = await call('/api/status');
     on = d.on;
     $('power').textContent = on ? 'ON' : 'Turn on';
     $('power').className = on ? 'on' : '';
-    $('state').textContent = !d.online ? 'Space offline' : !on ? 'Off' : d.ready ? 'Ready' : 'Starting';
+    $('state').textContent = !d.online ? 'Space offline' : !on ? 'Off' : d.ready ? 'Ready' : d.problem ? 'Error: tap here' : 'Starting' + (d.waited ? ' ' + span(d.waited * 1000) : '');
+    $('state').onclick = () => d.problem && notice(d.problem);
     $('dot').style.background = !d.online ? 'var(--bad)' : d.ready && on ? 'var(--ok)' : 'var(--muted)';
     const u = d.stats, gb = (n) => (n / 1073741824).toFixed(1) + ' GB';
     $('usage').textContent = !d.online ? 'Server offline' : !u ? 'Server on. Update the Space files to see usage.'
@@ -548,7 +551,7 @@ function drawBackups() {
       try {
         await saveAll();
         const d = await call('/api/test-model', { id: b.id });
-        await loadSettings(); notice('Backup works: ' + d.mode);
+        await loadSettings(); notice('Backup works. ' + modeText(d), true);
       } catch (e) { out.textContent = e.message; }
     };
     box.append(test, out);
@@ -599,8 +602,8 @@ $('vireonixOn').onchange = guard(() => saveAll());
 $('testVireonix').onclick = async () => {
   $('vireonixResult').textContent = 'Testing...';
   try {
-    await call('/api/test-model', { id: 'vireonix' });
-    $('vireonixResult').textContent = 'Works.';
+    const d = await call('/api/test-model', { id: 'vireonix' });
+    $('vireonixResult').textContent = 'Works. ' + modeText(d);
   } catch (e) { $('vireonixResult').textContent = e.message; }
 };
 document.querySelectorAll('.save').forEach((b) => b.onclick = guard(async () => {
@@ -618,7 +621,7 @@ $('test').onclick = guard(async () => {
     await saveAll();
     const d = await call('/api/test-model', {});
     await loadSettings();
-    $('testResult').textContent = 'Works: ' + d.mode;
+    $('testResult').textContent = 'Works. ' + modeText(d);
   } catch (e) { $('testResult').textContent = e.message; }
 });
 
