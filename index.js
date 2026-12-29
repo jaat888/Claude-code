@@ -6,13 +6,13 @@ import { runChain } from "./chain.js";
 import { saveChat, oldChats } from "./history.js";
 
 const COOKIE = "oc_session";
-const WEEK = 60 * 60 * 24 * 7;
+const KEEP = 60 * 60 * 24 * 365; // stay signed in for a year
 const enc = new TextEncoder();
 const DEFAULTS = {
   type: "openai", toolMode: "native", baseUrl: "", model: "", rules:
     "- Test your work before saying it is done.\n- Never print API keys or secrets.\n",
   allowShell: true, allowEdit: true, allowWeb: true,
-  primaryOn: true, skip: 2, backups: [],
+  primaryOn: true, mainName: "Main", skip: 2, backups: [],
 };
 
 // Added to the agent rules so the user can follow the work as it happens.
@@ -58,7 +58,12 @@ async function route(request, env) {
   if (path === "/logout") return redirect(`${COOKIE}=; Max-Age=0`);
 
   const authed = await isAuthed(request, env);
-  if (path === "/") return authed ? html(DASHBOARD) : loginPage();
+  if (path === "/") {
+    if (!authed) return loginPage();
+    const page = html(DASHBOARD);
+    page.headers.set("set-cookie", await sessionCookie(env)); // every visit starts the year again
+    return page;
+  }
   if (!authed) return json({ error: "Not signed in" }, 401);
   if (method === "POST" && request.headers.get("origin") !== url.origin) return json({ error: "Bad origin" }, 403);
 
@@ -113,8 +118,14 @@ async function login(request, env) {
     await env.AGENT_KV.put(failKey, String(fails + 1), { expirationTtl: 900 });
     return loginPage("Incorrect password.");
   }
-  const exp = Math.floor(Date.now() / 1000) + WEEK;
-  return redirect(`${COOKIE}=${exp}.${await hmac(`login:${exp}:${env.DASHBOARD_PASSWORD}`, env.SESSION_SECRET)}; Max-Age=${WEEK}`);
+  return new Response(null, { status: 302, headers: { location: "/", "set-cookie": await sessionCookie(env) } });
+}
+
+const COOKIE_FLAGS = "Path=/; HttpOnly; Secure; SameSite=Lax";
+
+async function sessionCookie(env) {
+  const exp = Math.floor(Date.now() / 1000) + KEEP;
+  return `${COOKIE}=${exp}.${await hmac(`login:${exp}:${env.DASHBOARD_PASSWORD}`, env.SESSION_SECRET)}; Max-Age=${KEEP}; ${COOKIE_FLAGS}`;
 }
 
 async function isAuthed(request, env) {
@@ -125,7 +136,7 @@ async function isAuthed(request, env) {
 
 const redirect = (cookie) => new Response(null, {
   status: 302,
-  headers: { location: "/", "set-cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Strict` },
+  headers: { location: "/", "set-cookie": `${cookie}; ${COOKIE_FLAGS}` },
 });
 
 // ---------- settings and model proxy ----------
@@ -154,6 +165,7 @@ async function saveSettings(env, url, input) {
   next.rules = String(input.rules || "").slice(0, 20000);
   for (const k of ["allowShell", "allowEdit", "allowWeb"]) next[k] = !!input[k];
   next.primaryOn = input.primaryOn !== false;
+  next.mainName = String(input.mainName || "Main").slice(0, 40);
   next.skip = Math.min(20, Math.max(0, Math.floor(Number(input.skip ?? 2)) || 0));
   const oldKeys = await backupKeys(env);
   const keys = {};
@@ -168,10 +180,24 @@ async function saveSettings(env, url, input) {
   if ([next, ...next.backups].some((p) => p.baseUrl && !p.baseUrl.startsWith("https://"))) {
     return json({ error: "Base URL must start with https://" }, 400);
   }
+  // Swap the main model with one backup, keys included.
+  let mainKey = String(input.apiKey || "").trim();
+  if (input.makeMain) {
+    const i = next.backups.findIndex((b) => b.id === input.makeMain);
+    const b = next.backups[i];
+    if (!b || !b.baseUrl || !b.model || !keys[b.id]) return json({ error: "Fill base URL, model name and API key of this backup first." }, 400);
+    if (next.type === "anthropic") return json({ error: "An Anthropic type main model cannot become a backup." }, 400);
+    const oldKey = mainKey || (await apiKey(env));
+    mainKey = keys[b.id];
+    next.backups[i] = { id: b.id, on: next.primaryOn, name: next.mainName, model: next.model, toolMode: next.toolMode, baseUrl: next.baseUrl };
+    if (oldKey) keys[b.id] = oldKey;
+    else delete keys[b.id];
+    Object.assign(next, { type: "openai", primaryOn: b.on, mainName: b.name, model: b.model, toolMode: b.toolMode, baseUrl: b.baseUrl });
+  }
   await env.AGENT_KV.put("settings", JSON.stringify(next));
   await env.AGENT_KV.put("backupKeys", JSON.stringify(keys));
   await env.AGENT_KV.delete("chain");
-  if (input.apiKey) await env.AGENT_KV.put("apiKey", String(input.apiKey).trim());
+  if (mainKey) await env.AGENT_KV.put("apiKey", mainKey);
   if (await isOn(env)) await ensureAgent(env, url);
   return json({ ok: true });
 }
@@ -187,7 +213,7 @@ async function llmProxy(request, env, url) {
   // Backups need the OpenAI format; Anthropic native (/messages) uses the main model only.
   if (rest === "/chat/completions" && request.method === "POST") {
     const keys = await backupKeys(env);
-    const main = { ...s, id: "main", name: "Main", key, on: s.primaryOn };
+    const main = { ...s, id: "main", name: s.mainName, key, on: s.primaryOn };
     const backups = s.backups.map((b) => ({ ...b, type: "openai", key: keys[b.id] }));
     const ready = [main, ...backups].filter((p) => p.on && p.baseUrl && p.model && p.key);
     return runChain(env.AGENT_KV, ready, s.skip, await request.json());
@@ -488,5 +514,5 @@ function loginPage(error = "") {
 :root{--b:#000;--f:#fff}[data-t=light]{--b:#fff;--f:#000}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--b);color:var(--f);font:16px system-ui,sans-serif}form{width:100%;max-width:340px}h1{font-size:32px}input,button{width:100%;padding:14px;border-radius:12px;font:inherit;border:1px solid var(--f);background:var(--b);color:var(--f);margin-bottom:12px}button{background:var(--f);color:var(--b)}</style></head><body>
 <form method="post" action="/login"><h1>Jaat Agent</h1>${error ? `<p>${error}</p>` : ""}
-<input type="password" name="password" placeholder="Password" required autofocus><button>Sign in</button></form></body></html>`);
+<input type="text" name="username" value="admin" autocomplete="username" hidden><input type="password" name="password" autocomplete="current-password" placeholder="Password" required autofocus><button>Sign in</button></form></body></html>`);
 }

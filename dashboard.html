@@ -63,7 +63,15 @@ nav button{flex:none;text-align:left;padding:12px 14px;font-size:16px;color:var(
 .live,.flow,.work{min-width:0;max-width:100%}
 .live div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .live pre{height:auto;max-height:28vh}.work pre{max-height:32vh}
+body{position:fixed;inset:0;height:auto;overflow:hidden}
+header{position:fixed;top:0;left:0;right:0;height:64px;z-index:4;background:var(--bg);transition:transform .2s}
+header.hide{transform:translateY(-100%)}
+#notice{position:fixed;top:64px;left:0;right:0;z-index:3;background:var(--bg)}
+section{padding-top:72px}#chat{padding-top:0}#msgs{padding-top:72px}
+.card{border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.card.main{border:2px solid var(--text)}
 @media (min-width:900px){
+header,#notice{left:250px}
 body{padding-left:250px}
 nav{transform:none;visibility:visible;border-right:1px solid var(--line)}nav.open{box-shadow:none}
 #menu{display:none}
@@ -93,9 +101,11 @@ main{max-width:900px}header{padding:14px 24px}
   </section>
   <section id="models">
     <div class="chain">
-      <div class="model">
-        <label class="check">Main model<input type="checkbox" id="primaryOn"></label>
-        <details><summary>Edit main model</summary><div class="model">
+      <div class="card main">
+        <label class="check"><b id="mainTitle">MAIN</b><input type="checkbox" id="primaryOn"></label>
+        <div id="mainInfo" class="muted"></div>
+        <details><summary>Edit</summary><div class="model">
+        <label>Name<input id="mainName"></label>
         <label>API type<select id="type"><option value="openai">OpenAI compatible</option><option value="anthropic">Anthropic compatible</option></select></label>
         <label>Base URL<input id="baseUrl" placeholder="https://example.com/v1" autocapitalize="off"></label>
         <label>Model name<input id="model" autocapitalize="off"></label>
@@ -103,7 +113,7 @@ main{max-width:900px}header{padding:14px 24px}
         <label>Tool calling<select id="toolMode"><option value="native">Native</option><option value="prompt">Converter</option></select></label>
         <button id="test">Save and test</button><div id="testResult" class="muted"></div></div></details>
       </div>
-      <div id="backups" class="chain" style="border:0;padding:0"></div>
+      <div id="backups" class="chain"></div>
     </div>
     <div class="row"><button id="addBackup">Add backup</button><button id="addVenice">Add Venice</button></div>
     <label>After a model fails, skip it for this many requests<input id="skip" type="number" min="0" max="20"></label>
@@ -265,6 +275,7 @@ async function refreshChat() {
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     render(box, d.messages, d.busy);
     if (atEnd) box.scrollTop = box.scrollHeight;
+    box.lastTop = box.scrollTop; // our own scroll must not hide the header
   } catch (e) { $('busy').textContent = ''; } finally { polling = false; }
 }
 setInterval(() => { if (since) $('busy').textContent = 'Working for ' + span(Date.now() - since); }, 1000);
@@ -366,7 +377,7 @@ $('run').onclick = guard(async () => {
 });
 $('cmd').onkeydown = (e) => { if (e.key === 'Enter') $('run').click(); };
 
-const TEXT = ['toolMode', 'type', 'baseUrl', 'model', 'rules', 'skip'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb', 'primaryOn'];
+const TEXT = ['mainName', 'toolMode', 'type', 'baseUrl', 'model', 'rules', 'skip'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb', 'primaryOn'];
 let backups = [];
 function field(box, b, key, title, type) {
   const label = el('label', '', title), input = el(key === 'toolMode' ? 'select' : 'input');
@@ -381,32 +392,47 @@ function drawBackups() {
   const list = $('backups');
   list.textContent = '';
   backups.forEach((b, i) => {
-    const card = el('div', 'model'), head = el('label', 'check', 'Backup ' + (i + 1) + ': ' + b.name), sw = el('input');
+    const card = el('div', 'card'), head = el('label', 'check'), sw = el('input');
+    head.append(el('b', '', 'BACKUP ' + (i + 1) + ': ' + b.name), sw);
     sw.type = 'checkbox'; sw.checked = b.on;
     sw.onchange = guard(async () => { b.on = sw.checked; await saveAll(); });
-    head.append(sw);
     const more = el('details'), box = el('div', 'model');
     more.open = !b.baseUrl || !b.model;
     field(box, b, 'name', 'Name'); field(box, b, 'baseUrl', 'Base URL'); field(box, b, 'model', 'Model name');
     field(box, b, 'apiKey', 'API key', 'password'); field(box, b, 'toolMode', 'Tool calling');
-    const test = el('button', '', 'Save and test'), out = el('div', 'muted'), del = el('button', 'danger', 'Remove');
+    const test = el('button', '', 'Save and test'), out = el('div', 'muted');
     test.onclick = async () => {
       out.textContent = 'Testing...';
       try {
         await saveAll();
         const d = await call('/api/test-model', { id: b.id });
-        b.toolMode = d.mode; drawBackups(); notice('Backup works: ' + d.mode);
+        await loadSettings(); notice('Backup works: ' + d.mode);
       } catch (e) { out.textContent = e.message; }
     };
-    del.onclick = () => { backups.splice(i, 1); drawBackups(); };
-    box.append(test, out, del);
+    box.append(test, out);
     more.append(el('summary', '', 'Edit'), box);
-    card.append(head, more); (temp(f.path) ? work : done).append(card);
+    const row = el('div', 'row'), make = el('button', 'primary', 'Make main'), del = el('button', 'danger', 'Remove');
+    make.onclick = guard(async () => { await saveAll(b.id); await loadSettings(); $('models').scrollTop = 0; });
+    del.onclick = guard(async () => {
+      if (!confirm('Remove ' + b.name + '?')) return;
+      backups.splice(i, 1); await saveAll(); await loadSettings();
+    });
+    row.append(make);
+    if (i > 0) {
+      const up = el('button', '', 'Move up');
+      up.onclick = guard(async () => { backups.splice(i - 1, 2, b, backups[i - 1]); await saveAll(); await loadSettings(); });
+      row.append(up);
+    }
+    row.append(del);
+    card.append(head, el('div', 'muted', b.model || 'Not set up yet'), more, row);
+    list.append(card);
   });
 }
 function addBackup(name, baseUrl, toolMode) {
+  if (backups.length >= 6) return notice('Maximum 6 backups.');
   backups.push({ id: String(Date.now()), on: true, name, baseUrl, model: '', toolMode });
   drawBackups();
+  $('backups').lastChild.scrollIntoView({ block: 'nearest' });
 }
 $('addBackup').onclick = () => addBackup('Backup', '', 'native');
 $('addVenice').onclick = () => addBackup('Venice', 'https://api.venice.ai/api/v1', 'native');
@@ -415,10 +441,12 @@ const loadSettings = guard(async () => {
   TEXT.forEach((k) => $(k).value = s[k]);
   FLAGS.forEach((k) => $(k).checked = s[k]);
   backups = s.backups; drawBackups();
+  $('mainTitle').textContent = 'MAIN: ' + s.mainName;
+  $('mainInfo').textContent = s.model || 'Not set up yet';
   $('apiKey').placeholder = s.hasKey ? 'Saved. Leave empty to keep it.' : 'Paste your key';
 });
-async function saveAll() {
-  const data = { apiKey: $('apiKey').value, backups };
+async function saveAll(makeMain) {
+  const data = { apiKey: $('apiKey').value, backups, makeMain };
   TEXT.forEach((k) => data[k] = $(k).value);
   FLAGS.forEach((k) => data[k] = $(k).checked);
   await call('/api/settings', data);
@@ -448,6 +476,7 @@ function show(tab) {
   document.querySelectorAll('section').forEach((n) => n.classList.toggle('active', n.id === tab));
   document.querySelectorAll('nav button').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
   $('drawer').classList.remove('open');
+  document.querySelector('header').classList.remove('hide');
   if (tab === 'files') loadFiles();
   if (tab === 'chats') { loadLive(); loadChats(); }
 }
@@ -459,6 +488,15 @@ document.querySelectorAll('#chips button').forEach((b) => b.onclick = () => { $(
 $('prompt').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('send').click(); }
 };
+const header = document.querySelector('header');
+document.querySelector('main').addEventListener('scroll', (e) => {
+  const n = e.target;
+  if (n.id !== 'msgs' && n.tagName !== 'SECTION') return;
+  const move = n.scrollTop - (n.lastTop || 0);
+  if (Math.abs(move) < 6) return;
+  header.classList.toggle('hide', move > 0 && n.scrollTop > 64);
+  n.lastTop = n.scrollTop;
+}, true);
 loadSettings();
 refreshStatus().then(refreshChat);
 setInterval(refreshStatus, 10000);
