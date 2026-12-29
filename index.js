@@ -13,7 +13,7 @@ const DEFAULTS = {
   type: "openai", toolMode: "native", baseUrl: "", model: "", rules:
     "- Test your work before saying it is done.\n- Never print API keys or secrets.\n",
   allowShell: true, allowEdit: true, allowWeb: true,
-  primaryOn: true, mainName: "Main", skip: 2, backups: [],
+  primaryOn: true, mainName: "Main", skip: 2, vireonixOn: false, backups: [],
 };
 
 // Added to the agent rules so the user can follow the work as it happens.
@@ -180,6 +180,7 @@ async function saveSettings(env, url, input) {
   next.rules = String(input.rules || "").slice(0, 20000);
   for (const k of ["allowShell", "allowEdit", "allowWeb"]) next[k] = !!input[k];
   next.primaryOn = input.primaryOn !== false;
+  next.vireonixOn = !!input.vireonixOn;
   next.mainName = String(input.mainName || "Main").slice(0, 40);
   next.skip = Math.min(20, Math.max(0, Math.floor(Number(input.skip ?? 2)) || 0));
   const oldKeys = await backupKeys(env);
@@ -230,7 +231,8 @@ async function llmProxy(request, env, url) {
     const keys = await backupKeys(env);
     const main = { ...s, id: "main", name: s.mainName, key, on: s.primaryOn };
     const backups = s.backups.map((b) => ({ ...b, type: "openai", key: keys[b.id] }));
-    const ready = [main, ...backups].filter((p) => p.on && p.baseUrl && p.model && p.key);
+    // The Space model is the last one in line.
+    const ready = [main, ...backups, spaceModel(env, s)].filter((p) => p.on && p.baseUrl && p.model && p.key);
     return runChain(env.AGENT_KV, ready, s.skip, await request.json());
   }
   if (s.toolMode === "prompt" && rest === "/chat/completions") {
@@ -254,6 +256,16 @@ async function llmProxy(request, env, url) {
 
 async function runTest(env, url, id) {
   const s = await settings(env);
+  if (id === "vireonix") {
+    try {
+      const mode = await testModel(spaceModel(env, s));
+      if (!mode) return json({ error: "It replied but did not call the tool." }, 422);
+      await env.AGENT_KV.put("settings", JSON.stringify({ ...s, vireonixMode: mode }));
+      return json({ mode });
+    } catch (err) {
+      return json({ error: explain(err) }, 502);
+    }
+  }
   const backup = s.backups.find((b) => b.id === id);
   const target = backup ? { ...backup, type: "openai" } : s;
   const key = backup ? (await backupKeys(env))[id] : await apiKey(env);
@@ -262,7 +274,7 @@ async function runTest(env, url, id) {
   try {
     mode = await testModel({ ...target, key });
   } catch (err) {
-    return json({ error: err.message }, 502);
+    return json({ error: explain(err) }, 502);
   }
   if (!mode) return json({ error: "The model replied but did not call the tool in either mode." }, 422);
   (backup || s).toolMode = mode;
@@ -270,6 +282,23 @@ async function runTest(env, url, id) {
   if (await isOn(env)) await ensureAgent(env, url);
   return json({ mode });
 }
+
+// Plain words for the usual model API errors, then a short piece of what the API said.
+function explain(err) {
+  const why = {
+    401: "API key is wrong or missing.",
+    402: "This API wants payment: add a valid API key from this provider and check its balance.",
+    403: "This API key is not allowed to use this model.",
+    404: "Wrong base URL or model name.",
+    429: "Too many requests or quota finished. Try later.",
+  }[err.status] || (err.status >= 500 ? "The model server has a problem. Try later." : "The test failed.");
+  return `${why} (${String(err.message).slice(0, 160)})`;
+}
+
+// Free Vireonix lives in the Space (address and model are there). Here it is only a switch.
+const spaceModel = (env, s) => ({ id: "vireonix", name: "Vireonix", on: s.vireonixOn, type: "openai", model: "auto",
+  toolMode: s.vireonixMode || "prompt", key: "none", baseUrl: env.HF_SPACE_URL.replace(/\/+$/, "") + "/control/vireonix",
+  headers: { "x-relay-secret": env.RELAY_SHARED_SECRET } });
 
 // ---------- agent control ----------
 

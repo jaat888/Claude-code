@@ -39,6 +39,7 @@ input[type=checkbox]::after{content:"";position:absolute;width:18px;height:18px;
 input[type=checkbox]:checked{background:var(--text)}input[type=checkbox]:checked::after{left:20px;background:var(--bg)}
 label.check{flex-direction:row;justify-content:space-between;align-items:center;color:var(--text);font-size:15px}
 .chain,.model{display:flex;flex-direction:column;gap:10px}
+.muted,.error,#notice{overflow-wrap:anywhere}.model,.card{min-width:0}
 #termOut{flex:1 1 0;min-height:0;max-height:none;background:var(--card);border-radius:12px}
 nav{display:flex;border-top:1px solid var(--line);padding:4px 8px calc(4px + env(safe-area-inset-bottom))}
 nav button{flex:1;background:none;color:var(--muted);padding:10px 2px}nav button.active{color:var(--text);font-weight:700}
@@ -118,6 +119,11 @@ main{max-width:900px}header{padding:14px 24px}
       </div>
       <div id="backups" class="chain"></div>
     </div>
+    <div class="card">
+      <label class="check"><b>Vireonix (free, via Hugging Face)</b><input type="checkbox" id="vireonixOn"></label>
+      <div class="muted">No key or setup needed. Used after all the models above. Do not send private data.</div>
+      <button id="testVireonix">Test</button><div id="vireonixResult" class="muted"></div>
+    </div>
     <div class="row"><button id="addBackup">Add backup</button><button id="addVenice">Add Venice</button></div>
     <label>After a model fails, skip it for this many requests<input id="skip" type="number" min="0" max="20"></label>
     <button class="primary save">Save models</button>
@@ -155,7 +161,14 @@ function el(tag, cls, text) {
   if (text !== undefined) n.textContent = text;
   return n;
 }
-function notice(text) { $('notice').textContent = text || ''; $('notice').style.display = text ? 'block' : 'none'; }
+// Red messages close after 8 seconds, or at once when tapped.
+let noticeTimer, lastProblem = '';
+function notice(text) {
+  clearTimeout(noticeTimer);
+  $('notice').textContent = text ? text + '  ✕' : '';
+  $('notice').style.display = text ? 'block' : 'none';
+  if (text) noticeTimer = setTimeout(() => notice(''), 8000);
+}
 async function call(path, data) {
   const opts = data === undefined ? {} : data instanceof FormData ? { method: 'POST', body: data }
     : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) };
@@ -181,7 +194,8 @@ async function refreshStatus() {
       : `CPU ${u.cpu} of ${u.cores} cores, RAM ${gb(u.ram)} (agent jobs ${gb(u.jobRam)} of ${gb(u.jobMax)}), ${u.files} files ${(u.disk / 1048576).toFixed(1)} MB`;
     $('used').textContent = d.used ? 'Last reply: ' + d.used + (d.switched ? '. ' + d.switched : '') : '';
     $('log').textContent = d.log || d.problem || 'No log yet.';
-    if (d.problem) notice(d.problem);
+    if (d.problem && d.problem !== lastProblem) notice(d.problem); // each problem is shown once
+    lastProblem = d.problem || '';
   } catch (e) { $('state').textContent = 'Unreachable'; }
 }
 $('power').onclick = guard(async () => { try { await call('/api/toggle', { on: !on }); } finally { await refreshStatus(); } });
@@ -491,6 +505,7 @@ $('picker').onchange = guard(async () => {
 });
 $('clearCache').onclick = guard(async () => { if (confirm('Clear cache? The agent will restart.')) await call('/api/cache/clear', {}); });
 
+$('notice').onclick = () => notice('');
 $('run').onclick = guard(async () => {
   const command = $('cmd').value.trim();
   if (!command) return;
@@ -498,11 +513,13 @@ $('run').onclick = guard(async () => {
   try {
     const d = await call('/api/exec', { command });
     $('termOut').textContent = '$ ' + command + '\n' + d.output + '\n[exit ' + d.code + ']';
-  } catch (e) { $('termOut').textContent = e.message; }
+    $('cmd').value = '';
+  } catch (e) { $('termOut').textContent = '$ ' + command + '\n' + e.message; }
+  $('termOut').scrollTop = $('termOut').scrollHeight; // show the newest lines
 });
 $('cmd').onkeydown = (e) => { if (e.key === 'Enter') $('run').click(); };
 
-const TEXT = ['mainName', 'toolMode', 'type', 'baseUrl', 'model', 'rules', 'skip'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb', 'primaryOn'];
+const TEXT = ['mainName', 'toolMode', 'type', 'baseUrl', 'model', 'rules', 'skip'], FLAGS = ['allowShell', 'allowEdit', 'allowWeb', 'primaryOn', 'vireonixOn'];
 let backups = [];
 function field(box, b, key, title, type) {
   const label = el('label', '', title), input = el(key === 'toolMode' ? 'select' : 'input');
@@ -522,7 +539,7 @@ function drawBackups() {
     sw.type = 'checkbox'; sw.checked = b.on;
     sw.onchange = guard(async () => { b.on = sw.checked; await saveAll(); });
     const more = el('details'), box = el('div', 'model');
-    more.open = !b.baseUrl || !b.model;
+    more.open = !b.baseUrl || !b.model || !b.hasKey; // new cards start open
     field(box, b, 'name', 'Name'); field(box, b, 'baseUrl', 'Base URL'); field(box, b, 'model', 'Model name');
     field(box, b, 'apiKey', 'API key', 'password'); field(box, b, 'toolMode', 'Tool calling');
     const test = el('button', '', 'Save and test'), out = el('div', 'muted');
@@ -553,9 +570,9 @@ function drawBackups() {
     list.append(card);
   });
 }
-function addBackup(name, baseUrl, toolMode) {
+function addBackup(name, baseUrl, toolMode, preset = {}) {
   if (backups.length >= 6) return notice('Maximum 6 backups.');
-  backups.push({ id: String(Date.now()), on: true, name, baseUrl, model: '', toolMode });
+  backups.push({ id: String(Date.now()), on: true, name, baseUrl, model: '', toolMode, ...preset });
   drawBackups();
   $('backups').lastChild.scrollIntoView({ block: 'nearest' });
 }
@@ -577,7 +594,15 @@ async function saveAll(makeMain) {
   await call('/api/settings', data);
   $('apiKey').value = '';
 }
-$('primaryOn').onchange = guard(saveAll);
+$('primaryOn').onchange = guard(() => saveAll());
+$('vireonixOn').onchange = guard(() => saveAll());
+$('testVireonix').onclick = async () => {
+  $('vireonixResult').textContent = 'Testing...';
+  try {
+    await call('/api/test-model', { id: 'vireonix' });
+    $('vireonixResult').textContent = 'Works.';
+  } catch (e) { $('vireonixResult').textContent = e.message; }
+};
 document.querySelectorAll('.save').forEach((b) => b.onclick = guard(async () => {
   const label = b.textContent;
   await saveAll(); await loadSettings();

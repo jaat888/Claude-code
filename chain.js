@@ -10,7 +10,7 @@ async function send(p, body) {
     return convert(p, new Request("https://local", { method: "POST", body: JSON.stringify(data) }));
   }
   delete data.stream_options;
-  const headers = { "content-type": "application/json" };
+  const headers = { "content-type": "application/json", ...p.headers };
   if (p.key !== "none") headers.authorization = `Bearer ${p.key}`;
   const r = await fetch(p.baseUrl + "/chat/completions",
     { method: "POST", headers, redirect: "manual", body: JSON.stringify({ ...data, stream: false }) });

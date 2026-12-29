@@ -96,9 +96,9 @@ export function parseReply(reply, tools) {
 }
 
 // Calls the upstream model without tools and returns its text.
-export async function askPlain({ type, baseUrl, model, key }, { system, messages }, maxTokens) {
+export async function askPlain({ type, baseUrl, model, key, headers: extra }, { system, messages }, maxTokens) {
   const anthropic = type === "anthropic";
-  const headers = { "content-type": "application/json" };
+  const headers = { "content-type": "application/json", ...extra };
   if (anthropic) Object.assign(headers, { "x-api-key": key, "anthropic-version": "2023-06-01" });
   else if (key !== "none") headers.authorization = `Bearer ${key}`;
   const body = anthropic
@@ -159,14 +159,14 @@ const PROBE = [{ type: "function", function: { name: "list_files", description: 
   parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } } }];
 const ASK = "Call the list_files tool for the folder \".\" now.";
 
-async function hasNativeTools({ type, baseUrl, model, key }) {
+async function hasNativeTools({ type, baseUrl, model, key, headers: extra }) {
   const anthropic = type === "anthropic";
   const resp = await fetch(baseUrl + (anthropic ? "/messages" : "/chat/completions"), {
     method: "POST",
     redirect: "manual",
     headers: anthropic
       ? { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" }
-      : { "content-type": "application/json", ...(key !== "none" && { authorization: `Bearer ${key}` }) },
+      : { "content-type": "application/json", ...extra, ...(key !== "none" && { authorization: `Bearer ${key}` }) },
     body: JSON.stringify({ model, messages: [{ role: "user", content: ASK }],
       tools: anthropic ? PROBE.map((t) => ({ name: t.function.name, description: t.function.description, input_schema: t.function.parameters })) : PROBE,
       ...(anthropic ? { max_tokens: 500 } : { stream: false }) }),
