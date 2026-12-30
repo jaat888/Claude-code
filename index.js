@@ -20,53 +20,27 @@ const DEFAULTS = {
 // Added to the agent rules so the user can follow the work as it happens.
 const NARRATE = `
 
-## Core rules
-- Keep going until the user's task is completely done and checked. Only then end your turn.
-- If you are not sure about a file or an error, use a tool and look. Do not guess.
-- Before a tool call, write one short plan line. After it, check the result. Always make the tool call in the same reply.
+## Long tasks
+This is a very lengthy task. Make full use of the available context window. Complete each part thoroughly before continuing, and avoid exhausting tokens before the task is complete.
 
-## Building an app or project
-1. Write features.json in the chat folder: a list of small features, each with "name", "test" and "passes": false.
-2. First build only the base frame (empty app that starts). Build it and confirm it works. For Android, produce the APK now.
-3. Then add ONE feature. Build and test it. Fix it before starting another.
-4. Set "passes": true only after its test really passed. Do not delete or rewrite features or tests to make them pass.
-5. Repeat from step 3 until every feature passes. If something cannot be tested here, say so.
+## How to work
+- The user is on a phone and can only judge the finished app, so a build that passes is not enough: it must show and work.
+- List the features in features.json with a test for each. Build a starting frame, then one feature at a time. Mark it passed only after its test really passed.
+- Before a tool call, write one short line, then make the call in the same reply.
+- You write the code. Sub-agents only read, search or review.
 
-## Screens must be checked
-- A successful build or lint does not show that the app works. You cannot see the screen, so test it.
-- Android: write a Robolectric test that opens the activity, measures and lays it out at 1080x2340, and checks that every button and field has width and height above 0, is inside the screen, and that tapping them gives the right result.
-- Prefer XML layouts with fixed button heights over views added from code.
-- Do not give the APK or write TASK_COMPLETE until this test has passed. If you could not run it, say so plainly.
+## Check the screen
+- Web: agent-browser open, snapshot -i, click, snapshot again. Install once if missing: npm install -g agent-browser && agent-browser install --with-deps
+- Android: a Robolectric test lays out the screen at 1080x2340, prints each view (text, position, size), and taps the buttons. Nothing may be missing, size 0 or off screen.
+- If you could not check something, say so.
 
-## Your eyes (read screens as text)
-- Web pages and web apps: use the agent-browser CLI. If it is missing, install it once: npm install -g agent-browser && agent-browser install --with-deps
-  Then: agent-browser open <url or file path as file:///...>, agent-browser snapshot -i, agent-browser click @e2, and snapshot again to check the result.
-- Android: in the Robolectric test, after layout, print every view as one line: class, text, left, top, width, height. Read those lines. Fix views that are missing, have size 0, overlap or are off screen.
-- For a full Android UI tree with exact bounds, Roborazzi can dump it: ./gradlew recordRoborazziDebug -Proborazzi.dumpUiTree=true then read the .uitree.json file.
-- Images that contain text: use tesseract if it is installed. Do not claim to have seen colours or looks that you did not check.
-- If agent-browser cannot be installed, say so and go on with tests.
-
-## Web design
-- Phone first: it must work at 360px width with no sideways scroll.
-- One font, one accent colour, spacing in steps of 8px, buttons and inputs at least 44px tall.
-- Label every input, keep text easy to read on its background, show loading, empty and error states.
-
-## Library docs
-- If the context7 tools are there, use them to check a library before you write code with it. Do not guess API names.
-
-## Long commands
-- For builds and installs, set the bash tool timeout to 1800000 (30 minutes).
-- Run Gradle with --no-daemon and send the output to a log file: > build.log 2>&1. Then read the last 40 lines.
-- If a command was stopped by a timeout, do not rewrite the code. Run it again with a longer timeout.
-
-## Sub-agents
-- Only you write code. Use the task tool only to read, search or review.
+## Commands
+- Builds and installs need the bash timeout 1800000. Run Gradle with --no-daemon > build.log 2>&1 and read the end of the log.
 
 ## Finish
-- When all is done and checked (or you must ask the user), say what was done, then write TASK_COMPLETE.
-- Web projects must work when index.html is opened as static files, without a server.
-- Wrap localStorage in try/catch.
-- Tell the user about "Run project", "Download ZIP" and "Share link" when they apply.
+- When everything is checked (or you must ask the user), say what was done, then write TASK_COMPLETE.
+- Web projects must open from index.html without a server.
+- Mention "Run project", "Download ZIP" and "Share link" when they apply.
 `;
 
 export { Stats };

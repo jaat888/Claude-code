@@ -57,7 +57,10 @@ async function send(p, body) {
   try { d = JSON.parse(raw); } catch { d = null; }
   const choice = d?.choices?.[0];
   if (!choice?.message) return fail(`Unexpected reply: ${raw.slice(0, 300)}`);
-  if (!body.stream) return new Response(raw, { headers: { "content-type": "application/json" } });
+  // Routers such as vireonix say which model really answered: keep it for the Models tab.
+  const used = String(d.vireonix?.upstream_model || "").replace(/[^\w./-]/g, "").slice(0, 60);
+  const extra = used ? { "x-upstream": used } : {};
+  if (!body.stream) return new Response(raw, { headers: { "content-type": "application/json", ...extra } });
   const message = { ...choice.message, role: "assistant" };
   if (message.tool_calls) message.tool_calls = message.tool_calls.map((c, index) => ({ index, ...c,
     function: { ...c.function, arguments: repairArgs(c.function?.arguments || "{}") } }));
@@ -66,7 +69,7 @@ async function send(p, body) {
     choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
   const end = choice.finish_reason || (message.tool_calls ? "tool_calls" : "stop");
   return new Response(chunk(message, null) + chunk({}, end) + "data: [DONE]\n\n",
-    { headers: { "content-type": "text/event-stream" } });
+    { headers: { "content-type": "text/event-stream", ...extra } });
 }
 
 export async function runChain(kv, providers, skipCount, body, record = async () => {}) {
@@ -80,7 +83,8 @@ export async function runChain(kv, providers, skipCount, body, record = async ()
     const started = Date.now();
     try { response = await send(p, body); }
     catch (e) { response = fail(e.message, e.status || 502); }
-    await record({ key: `${p.name} - ${p.model}`, ok: response.ok, ms: Date.now() - started,
+    const used = response.headers.get("x-upstream");
+    await record({ key: `${p.name} - ${p.model}${used ? ` -> ${used}` : ""}`, ok: response.ok, ms: Date.now() - started,
       error: response.ok ? "" : `${response.status}: ${(await response.clone().text()).slice(0, 160)}` });
     if (response.ok) { state.last = p.name; state.problem = problem; return true; }
     problem = `${p.name} failed (${response.status})`;
