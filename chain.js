@@ -4,6 +4,26 @@ import { convert } from "./converter.js";
 const fail = (message, status = 502) =>
   new Response(JSON.stringify({ error: { message } }), { status, headers: { "content-type": "application/json" } });
 
+// Small models often send slightly broken tool arguments. Fix only safe mistakes: code fences,
+// real line breaks inside strings and trailing commas. Anything else is left for OpenCode to report.
+export function repairArgs(raw) {
+  try { JSON.parse(raw); return raw; } catch {}
+  const text = String(raw).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  let out = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") out += c + (text[++i] ?? "");
+      else if (c === "\n" || c === "\r" || c === "\t") out += JSON.stringify(c).slice(1, -1);
+      else { if (c === '"') quoted = false; out += c; }
+    } else if (!(c === "," && /^\s*[}\]]/.test(text.slice(i + 1)))) {
+      if (c === '"') quoted = true;
+      out += c;
+    }
+  }
+  try { JSON.parse(out); return out; } catch { return raw; }
+}
+
 async function send(p, body) {
   const data = { ...body, model: p.model };
   if (p.toolMode === "prompt") {
@@ -27,7 +47,8 @@ async function send(p, body) {
   if (!choice?.message) return fail(`Unexpected reply: ${raw.slice(0, 300)}`);
   if (!body.stream) return new Response(raw, { headers: { "content-type": "application/json" } });
   const message = { ...choice.message, role: "assistant" };
-  if (message.tool_calls) message.tool_calls = message.tool_calls.map((c, index) => ({ index, ...c }));
+  if (message.tool_calls) message.tool_calls = message.tool_calls.map((c, index) => ({ index, ...c,
+    function: { ...c.function, arguments: repairArgs(c.function?.arguments || "{}") } }));
   const chunk = (delta, finish_reason) => `data: ${JSON.stringify({ id: d.id || crypto.randomUUID(),
     object: "chat.completion.chunk", created: d.created || 0, model: p.model,
     choices: [{ index: 0, delta, finish_reason }] })}\n\n`;

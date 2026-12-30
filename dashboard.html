@@ -345,7 +345,7 @@ async function autoContinue(d) {
   if (!parts.some((p) => p.type === 'tool') || turn.some((m) => m.error)) return;
   if (parts.filter((p) => p.type === 'text').pop()?.text.includes('TASK_COMPLETE')) return;
   autoLeft--;
-  await call('/api/chat', { message: 'You are the main agent and the task is not marked finished. Now: 1) read every sub-agent result and check the files it made; 2) see what is left in your plan; 3) do it, starting all independent jobs together as several task calls in this one reply. Do not just say Done. If everything is finished and checked, reply TASK_COMPLETE.' });
+  await call('/api/chat', { message: 'The task is not marked finished. Read features.json if it exists, take the next feature where "passes" is false, build and test it. If there is no such file, do the next unfinished step. If everything is done and checked, reply TASK_COMPLETE.' });
 }
 function drawPending() {
   if (!pending) return;

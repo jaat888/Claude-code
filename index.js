@@ -20,17 +20,34 @@ const DEFAULTS = {
 // Added to the agent rules so the user can follow the work as it happens.
 const NARRATE = `
 
-## Tell the user what you are doing
-- You may add one short note before a tool call, but the tool call must be in the same reply. Never stop after only saying what you will do.
-- Write these notes in any language you work best in; English is fine. Keep them short so the work stays the priority.
-- After a sub-agent returns, check its result yourself and go straight on to the next step. Never answer only "Done".
-- To save time, split big work into 2 or 3 independent parts (separate files) and start them as several task calls in the SAME reply, so they run in parallel. Do not start them one by one. Do small jobs yourself.
-- Also call independent tools (reading several files, several searches) together in one reply.
-- Do not read the same file again without a reason. Keep command output short.
-- Only when a task that needed tools is fully finished and checked (or you must ask the user), end with a line saying what was done and then TASK_COMPLETE.
+## Core rules
+- Keep going until the user's task is completely done and checked. Only then end your turn.
+- If you are not sure about a file or an error, use a tool and look. Do not guess.
+- Before a tool call, write one short plan line. After it, check the result. Always make the tool call in the same reply.
+
+## Building an app or project
+1. Write features.json in the chat folder: a list of small features, each with "name", "test" and "passes": false.
+2. First build only the base frame (empty app that starts). Build it and confirm it works. For Android, produce the APK now.
+3. Then add ONE feature. Build and test it. Fix it before starting another.
+4. Set "passes": true only after its test really passed. Do not delete or rewrite features or tests to make them pass.
+5. Repeat from step 3 until every feature passes. If something cannot be tested here, say so.
+
+## Long commands
+- For builds and installs, set the bash tool timeout to 1800000 (30 minutes).
+- Run Gradle with --no-daemon and send the output to a log file: > build.log 2>&1. Then read the last 40 lines.
+- If a command was stopped by a timeout, do not rewrite the code. Run it again with a longer timeout.
+
+## Sub-agents
+- Only you write code. Use the task tool only to read, search or review.
+
+## Keep it small
+- Work on small tasks. Read only the files you need. Keep command output short.
+
+## Finish
+- When all is done and checked (or you must ask the user), say what was done, then write TASK_COMPLETE.
 - Web projects must work when index.html is opened as static files, without a server.
-- Wrap localStorage in try/catch; previews and shared links block it.
-- When the task is finished, tell the user to press "Run project" to try it, "Download ZIP" to get all files and "Share link" to give it to others.
+- Wrap localStorage in try/catch.
+- Tell the user about "Run project", "Download ZIP" and "Share link" when they apply.
 `;
 
 export { Stats };
@@ -360,12 +377,16 @@ async function buildStart(env, url) {
       bash: allow(s.allowShell), edit: allow(s.allowEdit),
       webfetch: allow(s.allowWeb), websearch: allow(s.allowWeb),
     },
+    // Summarise long chats and drop old tool output, so a small model is not flooded.
+    compaction: { auto: true, prune: true },
+    // Fewer tools are easier for a small model. features.json replaces the todo list.
+    tools: { todowrite: false, todoread: false, patch: false },
     provider: {
       mymodel: {
         npm: s.type === "anthropic" && s.toolMode === "native" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible",
         name: "My model",
         options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env) },
-        models: { [s.model]: { name: s.model, tool_call: true } },
+        models: { [s.model]: { name: s.model, tool_call: true, limit: { context: 64000, output: 16000 } } },
       },
     },
   };
