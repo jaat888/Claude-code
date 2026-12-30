@@ -2,7 +2,7 @@
 // The model API key stays here. The Space only receives a proxy token.
 import DASHBOARD from "./dashboard.html";
 import { convert, testModel } from "./converter.js";
-import { runChain } from "./chain.js";
+import { runChain, isM31, wantsEffort } from "./chain.js";
 import { Stats, stats } from "./stats.js";
 import { saveChat, oldChats, deleteSaved } from "./history.js";
 import { publish, published, unpublish, serve, hasSharePassword, setSharePassword } from "./publish.js";
@@ -278,8 +278,13 @@ async function llmProxy(request, env, url) {
   if (key === "none") { /* send no key */ }
   else if (s.type === "anthropic") headers.set("x-api-key", key);
   else headers.set("authorization", `Bearer ${key}`);
-  return fetch(s.baseUrl + rest, { method: request.method, headers, redirect: "manual",
-    body: request.method === "GET" ? undefined : request.body });
+  let body = request.method === "GET" ? undefined : request.body;
+  if (s.type === "anthropic" && rest === "/messages" && request.method === "POST" && wantsEffort(s.model)) {
+    const data = await request.json();
+    data.output_config = { ...data.output_config, effort: "high" };
+    body = JSON.stringify(data);
+  }
+  return fetch(s.baseUrl + rest, { method: request.method, headers, redirect: "manual", body });
 }
 
 async function runTest(env, url, id) {
@@ -386,7 +391,7 @@ async function buildStart(env, url) {
         npm: s.type === "anthropic" && s.toolMode === "native" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible",
         name: "My model",
         options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env) },
-        models: { [s.model]: { name: s.model, tool_call: true, limit: { context: 64000, output: 16000 } } },
+        models: { [s.model]: { name: s.model, tool_call: true, limit: isM31(s.model) ? { context: 200000, output: 32000 } : { context: 64000, output: 16000 } } },
       },
     },
   };

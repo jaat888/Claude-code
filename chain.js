@@ -24,16 +24,28 @@ export function repairArgs(raw) {
   try { JSON.parse(out); return out; } catch { return raw; }
 }
 
+// MiniMax M3.1 always thinks and uses "max" effort if none is given, which is slow.
+export const isM31 = (model) => /minimax[-_ ]?m3[._-]1/i.test(model || "");
+// The "vireonix" router sends tool requests to M3.1, so it gets the same effort setting.
+export const wantsEffort = (model) => isM31(model) || /^vireonix$/i.test(model || "");
+
 async function send(p, body) {
   const data = { ...body, model: p.model };
+  if (wantsEffort(p.model)) data.reasoning_effort = "high";
   if (p.toolMode === "prompt") {
     return convert(p, new Request("https://local", { method: "POST", body: JSON.stringify(data) }));
   }
   delete data.stream_options;
   const headers = { "content-type": "application/json", ...p.headers };
   if (p.key !== "none") headers.authorization = `Bearer ${p.key}`;
-  const r = await fetch(p.baseUrl + "/chat/completions",
+  const call = () => fetch(p.baseUrl + "/chat/completions",
     { method: "POST", headers, redirect: "manual", body: JSON.stringify({ ...data, stream: false }) });
+  let r = await call();
+  // Some providers do not accept the effort setting: try once without it.
+  if ((r.status === 400 || r.status === 422) && data.reasoning_effort) {
+    delete data.reasoning_effort;
+    r = await call();
+  }
   if (!r.ok) return fail(`${r.status}: ${(await r.text()).slice(0, 300)}`, r.status);
   const raw = await r.text();
   // Some servers stream even when asked not to.
