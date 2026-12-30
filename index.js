@@ -32,6 +32,28 @@ const NARRATE = `
 4. Set "passes": true only after its test really passed. Do not delete or rewrite features or tests to make them pass.
 5. Repeat from step 3 until every feature passes. If something cannot be tested here, say so.
 
+## Screens must be checked
+- A successful build or lint does not show that the app works. You cannot see the screen, so test it.
+- Android: write a Robolectric test that opens the activity, measures and lays it out at 1080x2340, and checks that every button and field has width and height above 0, is inside the screen, and that tapping them gives the right result.
+- Prefer XML layouts with fixed button heights over views added from code.
+- Do not give the APK or write TASK_COMPLETE until this test has passed. If you could not run it, say so plainly.
+
+## Your eyes (read screens as text)
+- Web pages and web apps: use the agent-browser CLI. If it is missing, install it once: npm install -g agent-browser && agent-browser install --with-deps
+  Then: agent-browser open <url or file path as file:///...>, agent-browser snapshot -i, agent-browser click @e2, and snapshot again to check the result.
+- Android: in the Robolectric test, after layout, print every view as one line: class, text, left, top, width, height. Read those lines. Fix views that are missing, have size 0, overlap or are off screen.
+- For a full Android UI tree with exact bounds, Roborazzi can dump it: ./gradlew recordRoborazziDebug -Proborazzi.dumpUiTree=true then read the .uitree.json file.
+- Images that contain text: use tesseract if it is installed. Do not claim to have seen colours or looks that you did not check.
+- If agent-browser cannot be installed, say so and go on with tests.
+
+## Web design
+- Phone first: it must work at 360px width with no sideways scroll.
+- One font, one accent colour, spacing in steps of 8px, buttons and inputs at least 44px tall.
+- Label every input, keep text easy to read on its background, show loading, empty and error states.
+
+## Library docs
+- If the context7 tools are there, use them to check a library before you write code with it. Do not guess API names.
+
 ## Long commands
 - For builds and installs, set the bash tool timeout to 1800000 (30 minutes).
 - Run Gradle with --no-daemon and send the output to a log file: > build.log 2>&1. Then read the last 40 lines.
@@ -39,9 +61,6 @@ const NARRATE = `
 
 ## Sub-agents
 - Only you write code. Use the task tool only to read, search or review.
-
-## Keep it small
-- Work on small tasks. Read only the files you need. Keep command output short.
 
 ## Finish
 - When all is done and checked (or you must ask the user), say what was done, then write TASK_COMPLETE.
@@ -382,16 +401,17 @@ async function buildStart(env, url) {
       bash: allow(s.allowShell), edit: allow(s.allowEdit),
       webfetch: allow(s.allowWeb), websearch: allow(s.allowWeb),
     },
-    // Summarise long chats and drop old tool output, so a small model is not flooded.
-    compaction: { auto: true, prune: true },
-    // Fewer tools are easier for a small model. features.json replaces the todo list.
-    tools: { todowrite: false, todoread: false, patch: false },
+    // Summarise only when the chat is nearly full. Keep old tool output and all tools for a strong model.
+    compaction: { auto: true, prune: !wantsEffort(s.model) },
+    tools: wantsEffort(s.model) ? {} : { todowrite: false, todoread: false, patch: false },
+    // Up to date library documentation. Only when web access is allowed.
+    mcp: s.allowWeb ? { context7: { type: "remote", url: "https://mcp.context7.com/mcp", enabled: true } } : {},
     provider: {
       mymodel: {
         npm: s.type === "anthropic" && s.toolMode === "native" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible",
         name: "My model",
         options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env) },
-        models: { [s.model]: { name: s.model, tool_call: true, limit: isM31(s.model) ? { context: 200000, output: 32000 } : { context: 64000, output: 16000 } } },
+        models: { [s.model]: { name: s.model, tool_call: true, limit: wantsEffort(s.model) ? { context: 200000, output: 32000 } : { context: 64000, output: 16000 } } },
       },
     },
   };
