@@ -36,7 +36,7 @@ async function send(p, body) {
     { headers: { "content-type": "text/event-stream" } });
 }
 
-export async function runChain(kv, providers, skipCount, body) {
+export async function runChain(kv, providers, skipCount, body, record = async () => {}) {
   if (!providers.length) return fail("All models are switched off.", 503);
   const state = JSON.parse((await kv.get("chain")) || "{}");
   const before = JSON.stringify(state);
@@ -44,8 +44,11 @@ export async function runChain(kv, providers, skipCount, body) {
   const cooling = [];
   let response, problem = "";
   const attempt = async (p) => {
+    const started = Date.now();
     try { response = await send(p, body); }
     catch (e) { response = fail(e.message, e.status || 502); }
+    await record({ key: `${p.name} - ${p.model}`, ok: response.ok, ms: Date.now() - started,
+      error: response.ok ? "" : `${response.status}: ${(await response.clone().text()).slice(0, 160)}` });
     if (response.ok) { state.last = p.name; state.problem = problem; return true; }
     problem = `${p.name} failed (${response.status})`;
     state.problem = problem;

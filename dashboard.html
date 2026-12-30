@@ -71,6 +71,8 @@ header.hide{transform:translateY(-100%)}
 section{padding-top:72px}#chat{padding-top:0}#msgs{padding-top:72px}
 .card{border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .card.main{border:2px solid var(--text)}
+.typing{animation:pop .18s ease-out}.typing::after{content:'…';animation:blink 1s infinite}
+@keyframes pop{from{opacity:0;transform:translateY(8px)}}@keyframes blink{50%{opacity:.2}}
 @media (min-width:900px){
 header,#notice{left:250px}
 body{padding-left:250px}
@@ -124,6 +126,8 @@ main{max-width:900px}header{padding:14px 24px}
       <button id="testVireonix">Test</button><div id="vireonixResult" class="muted"></div>
     </div>
     <div class="row"><button id="addBackup">Add backup</button><button id="addVenice">Add Venice</button></div>
+    <div class="card"><b>Model usage</b><div id="modelStats" class="chain"></div>
+      <div class="row"><button id="statsReload">Refresh</button><button id="statsReset" class="danger">Reset</button></div></div>
     <label>After a model fails, skip it for this many requests<input id="skip" type="number" min="0" max="20"></label>
     <button class="primary save">Save models</button>
   </section>
@@ -227,7 +231,9 @@ function answer(text) {
 }
 // Live screen: types out what the agent is writing or running right now.
 let typed = { key: '', n: 0 };
-function liveScreen(step) {
+function liveScreen(call) {
+  const helper = call.sub?.filter((x) => x.type === 'tool').pop();
+  const step = helper ? { ...helper, title: '(sub-agent) ' + helper.title } : call;
   let text = step.input;
   try { const i = JSON.parse(step.input); text = i.content || i.newString || i.command || step.input; } catch {}
   if (step.status === 'completed' || step.status === 'error') text += '\n\n' + step.output;
@@ -275,6 +281,13 @@ function render(box, messages, busy) {
         const mark = p.status === 'completed' ? '✓ ' : p.status === 'error' ? '✕ ' : '… ';
         const step = fold('work', mark + p.tool + ' ' + p.title);
         step.append(el('pre', '', p.input + '\n\n' + p.output));
+        (p.sub || []).forEach((x) => {
+          if (x.type === 'text') return step.append(el('p', '', 'Sub-agent: ' + x.text));
+          const icon = x.status === 'completed' ? '✓ ' : x.status === 'error' ? '✕ ' : '… ';
+          const inner = fold('work', '↳ ' + icon + x.tool + ' ' + x.title);
+          inner.append(el('pre', '', x.input + '\n\n' + x.output));
+          step.append(inner);
+        });
         flow.append(step);
       });
       const tools = steps.filter((p) => p.type === 'tool');
@@ -305,20 +318,43 @@ async function refreshChat() {
     lastChat = key;
     const box = $('msgs');
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    const ask = d.messages.filter((m) => m.role === 'user').pop();
+    lastAsk = ask?.start || 0;
+    if (pending && lastAsk > pending.after) pending = null;
     render(box, d.messages, d.busy);
     if (atEnd) box.scrollTop = box.scrollHeight;
+    drawPending();
     box.lastTop = box.scrollTop; // our own scroll must not hide the header
   } catch (e) { $('busy').textContent = ''; } finally { polling = false; }
 }
 setInterval(() => { if (since) $('busy').textContent = 'Working for ' + span(Date.now() - since); }, 1000);
+// The message shows at once; the server copy replaces it when it arrives.
+let pending = null, lastAsk = 0;
+function drawPending() {
+  if (!pending) return;
+  const box = $('msgs');
+  box.append(el('div', 'user', pending.text), el('div', 'typing muted', 'Soch raha hai'));
+  box.scrollTop = box.scrollHeight;
+  box.lastTop = box.scrollTop;
+}
 $('send').onclick = guard(async () => {
   const text = $('prompt').value.trim();
-  if (!text || running) return;
+  if (!text || running || pending) return;
+  pending = { text, after: lastAsk };
   $('send').disabled = true;
-  try { await call('/api/chat', { message: text }); $('prompt').value = ''; await refreshChat(); }
-  finally { $('send').disabled = running; }
+  $('prompt').value = '';
+  drawPending();
+  try {
+    await call('/api/chat', { message: text });
+    await refreshChat();
+  } catch (e) {
+    pending = null; lastChat = '';
+    $('msgs').querySelectorAll('.typing').forEach((n) => { n.previousElementSibling.remove(); n.remove(); });
+    if (!$('prompt').value) $('prompt').value = text; // give the words back
+    throw e;
+  } finally { $('send').disabled = running; }
 });
-$('newTask').onclick = guard(async () => { await call('/api/new', {}); setRunning(false); lastChat = ''; since = 0; $('msgs').textContent = ''; show('chat'); });
+$('newTask').onclick = guard(async () => { await call('/api/new', {}); setRunning(false); pending = null; lastAsk = 0; lastChat = ''; since = 0; $('msgs').textContent = ''; show('chat'); });
 $('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
 const loadLive = guard(async () => {
   const box = $('liveList');
@@ -330,7 +366,7 @@ const loadLive = guard(async () => {
     b.append(el('div', 'muted', (c.busy ? 'Running. ' : '') + (c.current ? 'Open now. ' : '') + new Date(c.updated).toLocaleString()));
     b.onclick = guard(async () => {
       await call('/api/open', { id: c.id });
-      setRunning(c.busy); lastChat = ''; since = 0; $('msgs').textContent = '';
+      setRunning(c.busy); pending = null; lastAsk = 0; lastChat = ''; since = 0; $('msgs').textContent = '';
       show('chat'); await refreshChat();
     });
     box.append(b);
@@ -362,10 +398,8 @@ const loadFiles = guard(async () => {
   const list = $('fileList');
   list.textContent = d.files.length ? '' : 'No files yet.';
   const temp = (p) => /(^|\/)(tmp|temp|logs?|node_modules|__pycache__|screenshots?)\/|(^|\/)(test|debug|check)[_.-]|\.(log|tmp|bak|pyc)$/i.test(p);
-  const done = el('div', 'chain'), work = el('details');
-  work.append(el('summary', 'muted', 'Working and temp files (' + d.files.filter((f) => temp(f.path)).length + ')'));
-  list.append(done, work);
-  d.files.forEach((f) => {
+  const folderOf = (p) => (p.match(/^chats\/[^/]+/) || [''])[0];
+  const fileCard = (f) => {
     const card = el('div', 'file'), row = el('div', 'row');
     const get = el('a', 'btn', 'Download');
     get.href = '/api/files/raw?path=' + encodeURIComponent(f.path);
@@ -381,8 +415,26 @@ const loadFiles = guard(async () => {
     const del = el('button', 'danger', 'Delete');
     del.onclick = guard(async () => { if (confirm('Delete ' + f.path + '?')) { await call('/api/files/delete', { path: f.path }); loadFiles(); } });
     row.append(view, get, del);
-    card.append(el('div', 'name', f.path + '  (' + size(f.size) + ')'), row);
-    (temp(f.path) ? work : done).append(card);
+    card.append(el('div', 'name', f.path.replace(/^chats\/[^/]+\//, '') + '  (' + size(f.size) + ')'), row);
+    return card;
+  };
+  const groups = [...new Set(d.files.map((f) => folderOf(f.path)))];
+  if (d.folder && !groups.includes(d.folder)) groups.push(d.folder);
+  groups.sort((a, b) => (b === d.folder) - (a === d.folder) || a.localeCompare(b));
+  groups.forEach((g) => {
+    const files = d.files.filter((f) => folderOf(f.path) === g);
+    const box = el('details', 'chain'), temps = el('details');
+    box.open = g === d.folder || groups.length === 1;
+    box.append(el('summary', '', (g || 'Old files (no chat folder)') + (g && g === d.folder ? ' - this chat' : '') + ' (' + files.length + ')'));
+    temps.append(el('summary', 'muted', 'Working and temp files (' + files.filter((f) => temp(f.path)).length + ')'));
+    files.forEach((f) => (temp(f.path.slice(g.length)) ? temps : box).append(fileCard(f)));
+    box.append(temps);
+    if (g && files.length) {
+      const drop = el('button', 'danger', 'Delete this folder');
+      drop.onclick = guard(async () => { if (confirm('Delete all files in ' + g + '?')) { await call('/api/files/delete', { path: g }); loadFiles(); } });
+      box.append(drop);
+    }
+    list.append(box);
   });
 });
 $('reload').onclick = loadFiles;
@@ -391,7 +443,9 @@ $('reload').onclick = loadFiles;
 async function projectFiles() {
   const d = await call('/api/files');
   const skip = /(^|\/)(node_modules|__pycache__|tmp|screenshots?)\/|\.(log|tmp|pyc)$|^AGENTS\.md$/i;
-  return d.files.filter((f) => !skip.test(f.path));
+  const root = d.folder ? d.folder + '/' : '';
+  return d.files.filter((f) => (root ? f.path.startsWith(root) : !f.path.startsWith('chats/')) && !skip.test(f.path.slice(root.length)))
+    .map((f) => ({ ...f, name: f.path.slice(root.length) }));
 }
 function crc32(bytes) {
   let c = -1;
@@ -429,7 +483,7 @@ document.querySelectorAll('.zipProject').forEach((b) => b.onclick = guard(async 
       b.textContent = 'Packing ' + (files.length + 1) + '/' + list.length;
       const r = await fetch('/api/files/raw?path=' + encodeURIComponent(f.path));
       if (!r.ok) throw new Error('Could not download ' + f.path);
-      files.push({ path: f.path, data: new Uint8Array(await r.arrayBuffer()) });
+      files.push({ path: f.name, data: new Uint8Array(await r.arrayBuffer()) });
     }
     const a = el('a');
     a.href = URL.createObjectURL(makeZip(files)); a.download = 'project.zip';
@@ -618,12 +672,28 @@ $('test').onclick = guard(async () => {
   } catch (e) { $('testResult').textContent = e.message; }
 });
 
+const loadStats = guard(async () => {
+  const d = await call('/api/model-stats'), box = $('modelStats');
+  const rows = Object.entries(d.models).sort((a, b) => b[1].at - a[1].at);
+  box.textContent = rows.length ? '' : 'No requests yet.';
+  rows.forEach(([name, m]) => {
+    const row = el('div');
+    row.append(el('div', '', name),
+      el('div', 'muted', `${m.requests} requests, ${m.fails} failed. Average ${(m.totalMs / m.requests / 1000).toFixed(1)}s, last ${(m.lastMs / 1000).toFixed(1)}s. Last used ${new Date(m.at).toLocaleString()}`));
+    if (m.error) row.append(el('div', 'error', 'Last failure ' + new Date(m.failAt).toLocaleString() + ': ' + m.error));
+    box.append(row);
+  });
+});
+$('statsReload').onclick = loadStats;
+$('statsReset').onclick = guard(async () => { if (confirm('Reset all counts?')) { await call('/api/model-stats/reset', {}); await loadStats(); } });
+
 function show(tab) {
   document.querySelectorAll('section').forEach((n) => n.classList.toggle('active', n.id === tab));
   document.querySelectorAll('nav button').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
   $('drawer').classList.remove('open');
   document.querySelector('header').classList.remove('hide');
   if (tab === 'files') { loadFiles(); loadSites(); }
+  if (tab === 'models') loadStats();
   if (tab === 'settings') loadSharePass();
   if (tab === 'chats') { loadLive(); loadChats(); }
 }

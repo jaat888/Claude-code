@@ -3,6 +3,7 @@
 import DASHBOARD from "./dashboard.html";
 import { convert, testModel } from "./converter.js";
 import { runChain } from "./chain.js";
+import { Stats, stats } from "./stats.js";
 import { saveChat, oldChats } from "./history.js";
 import { publish, published, unpublish, serve, hasSharePassword, setSharePassword } from "./publish.js";
 
@@ -27,6 +28,8 @@ const NARRATE = `
 - Wrap localStorage in try/catch; previews and shared links block it.
 - When the task is finished, tell the user to press "Run project" to try it, "Download ZIP" to get all files and "Share link" to give it to others.
 `;
+
+export { Stats };
 
 export default {
   async fetch(request, env) {
@@ -86,13 +89,16 @@ async function route(request, env) {
     case "POST /api/new": return newTask(env);
     case "GET /api/sessions": return sessions(env);
     case "POST /api/open": await env.AGENT_KV.put("session", String((await body()).id)); return json({ ok: true });
-    case "GET /api/files": return relay(env, "/control/files");
+    case "GET /api/files": return listFiles(env);
+    case "GET /api/model-stats": return json((await stats(env)) || { error: "Stats are not set up. Upload wrangler.toml and stats.js." });
+    case "POST /api/model-stats/reset": return json((await stats(env, "DELETE")) || { error: "Stats are not set up." });
     case "GET /api/published": return published(env, url.origin);
     case "POST /api/publish": return publish(env, url.origin, await body(),
       async () => {
         const r = await space(env, "/control/files");
         if (!r.ok) throw new Error("Space is not responding. It may be starting or sleeping.");
-        return (await r.json()).files;
+        const folder = await currentFolder(env);
+        return (await r.json()).files.filter((f) => inFolder(folder, f.path));
       }, (p) => rawFile(env, p));
     case "GET /api/share-password": return hasSharePassword(env);
     case "POST /api/share-password": return setSharePassword(env, (await body()).password);
@@ -233,7 +239,7 @@ async function llmProxy(request, env, url) {
     const backups = s.backups.map((b) => ({ ...b, type: "openai", key: keys[b.id] }));
     // The Space model is the last one in line.
     const ready = [main, ...backups, spaceModel(env, s)].filter((p) => p.on && p.baseUrl && p.model && p.key);
-    return runChain(env.AGENT_KV, ready, s.skip, await request.json());
+    return runChain(env.AGENT_KV, ready, s.skip, await request.json(), (data) => stats(env, "POST", data));
   }
   if (s.toolMode === "prompt" && rest === "/chat/completions") {
     try {
@@ -416,10 +422,16 @@ async function chat(env, url, message) {
     id = r.ok ? (await r.json()).id : null;
     if (!id) return json({ error: "Could not create a session" }, 502);
     await env.AGENT_KV.put("session", id);
+    // Only new chats get their own folder; older chats keep working where their files are.
+    await env.AGENT_KV.put(`folder:${id}`, `chats/${id.slice(-8)}`);
   }
+  const folder = await env.AGENT_KV.get(`folder:${id}`);
   const s = await settings(env);
   const r = await oc(env, `/session/${id}/prompt_async`, {
     model: { providerID: "mymodel", modelID: s.model },
+    ...(folder && { system: `This chat has its own folder: ${folder}/ inside the workspace. Create it if missing, ` +
+      "create and edit project files only there, and run project commands from inside it. " +
+      "Do not touch other folders unless the user asks. Sub-agents must get this same rule. Shared tools stay in /root/tools." }),
     parts: [{ type: "text", text: String(message) }],
   });
   if (!r.ok) return json({ error: "Could not send", detail: (await r.text()).slice(0, 500) }, 502);
@@ -433,13 +445,15 @@ async function messages(env) {
   if (!r.ok) return json({ error: "Agent is not available" }, 503);
   const cut = (v) => String(typeof v === "string" ? v : JSON.stringify(v ?? "")).slice(0, 4000);
   const all_messages = await r.json();
-  const list = all_messages.slice(-80).map((m) => ({
+  const recent = all_messages.slice(-80);
+  const helpers = await helperSteps(env, recent, cut);
+  const list = recent.map((m) => ({
     role: m.info.role, start: m.info.time?.created, end: m.info.time?.completed,
     error: m.info.error ? cut(m.info.error.data?.message || m.info.error.name) : "",
     parts: m.parts.filter((p) => p.type === "text" || p.type === "tool").map((p) => p.type === "text"
       ? { type: "text", text: p.text }
       : { type: "tool", tool: p.tool, status: p.state?.status, title: p.state?.title || "",
-          input: cut(p.state?.input), output: cut(p.state?.output || p.state?.error) }),
+          input: cut(p.state?.input), output: cut(p.state?.output || p.state?.error), sub: helpers[p.id] }),
   }));
   let storageError;
   const st = await oc(env, "/session/status");
@@ -450,6 +464,25 @@ async function messages(env) {
   }
   if (st.ok && (!all[id] || all[id].type === "idle")) storageError = await saveChat(env, id, all_messages);
   return json({ storageError, messages: list, busy: !!all[id] && all[id].type !== "idle" });
+}
+
+// What each sub-agent ("task" tool) is doing: it works in a child session of its own.
+async function helperSteps(env, messages, cut) {
+  const tasks = messages.flatMap((m) => m.parts).filter((p) => p.type === "tool" && p.tool === "task");
+  const out = {};
+  await Promise.all(tasks.slice(-6).map(async (p) => {
+    const child = p.state?.metadata?.sessionId || p.state?.metadata?.sessionID;
+    if (!child) return;
+    const r = await oc(env, `/session/${child}/message`).catch(() => null);
+    if (!r?.ok) return;
+    out[p.id] = (await r.json()).filter((m) => m.info.role === "assistant").flatMap((m) => m.parts)
+      .filter((x) => x.type === "tool" || (x.type === "text" && x.text)).slice(-20)
+      .map((x) => x.type === "text"
+        ? { type: "text", text: cut(x.text).slice(0, 1000) }
+        : { type: "tool", tool: x.tool, status: x.state?.status, title: x.state?.title || "",
+            input: cut(x.state?.input).slice(0, 1500), output: cut(x.state?.output || x.state?.error).slice(0, 1500) });
+  }));
+  return out;
 }
 
 // Save the current chat before leaving it. A running task keeps running.
@@ -484,6 +517,17 @@ async function abort(env) {
 }
 
 // ---------- files and preview ----------
+
+async function currentFolder(env) {
+  const id = await env.AGENT_KV.get("session");
+  return id ? (await env.AGENT_KV.get(`folder:${id}`)) || "" : "";
+}
+const inFolder = (folder, p) => (folder ? p.startsWith(`${folder}/`) : !p.startsWith("chats/"));
+
+async function listFiles(env) {
+  const r = await relay(env, "/control/files");
+  return r.ok ? json({ ...(await r.json()), folder: await currentFolder(env) }) : r;
+}
 
 const TYPES = {
   html: "text/html; charset=utf-8", css: "text/css", js: "text/javascript", mjs: "text/javascript",

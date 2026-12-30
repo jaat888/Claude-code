@@ -9,3 +9,12 @@ keep_vars = true
 [[kv_namespaces]]
 binding = "AGENT_KV"
 id = "fc96cb47a5434e5f9a14f53dbb510fd5"
+
+# Request counts per model.
+[[durable_objects.bindings]]
+name = "STATS"
+class_name = "Stats"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Stats"]
