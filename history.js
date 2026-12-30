@@ -39,3 +39,7 @@ export async function oldChats(env, id) {
   if (id) return { chat: (await sql(env, "SELECT body FROM chats WHERE id = ?", [id]))[0]?.body || "[]" };
   return { chats: await sql(env, "SELECT id, title, updated FROM chats ORDER BY updated DESC LIMIT 50") };
 }
+
+export async function deleteSaved(env, id) {
+  if (env.TGSTORE_KEY) await sql(env, "DELETE FROM chats WHERE id = ?", [id]);
+}

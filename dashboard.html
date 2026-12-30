@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#000000">
 <script>document.documentElement.dataset.t = localStorage.t || 'dark';</script>
 <style>
-:root{--bg:#000;--card:#141414;--text:#f2f2f2;--line:#242424;--muted:#8a8a8a;--bad:#ff6b6b}
+:root{--bg:#000;--card:#141414;--text:#f2f2f2;--line:#242424;--muted:#8a8a8a;--bad:#ff6b6b;--ok:#35c46a}
 [data-t=light]{--bg:#fff;--card:#f3f3f3;--text:#111;--line:#e6e6e6;--muted:#6b6b6b;--bad:#c01818}
 *{box-sizing:border-box}html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
@@ -81,6 +81,9 @@ nav{transform:none;visibility:visible;border-right:1px solid var(--line)}nav.ope
 main{max-width:900px}header{padding:14px 24px}
 .live pre{max-height:36vh}button:hover{filter:brightness(1.2)}
 }
+#dot{width:9px;height:9px}
+#viewer{background:var(--bg);color:var(--text);border:0;width:100%;height:100%;max-width:100%;max-height:100%;padding:12px}
+#viewName{overflow-wrap:anywhere;font-size:13px}
 </style>
 </head>
 <body>
@@ -155,6 +158,7 @@ main{max-width:900px}header{padding:14px 24px}
     <button type="button" class="primary" id="doShare">Publish</button><button>Close</button>
   </form>
 </dialog>
+<dialog id="viewer"><div class="row"><b id="viewName" class="grow"></b><button id="viewClose">Close</button></div><div id="viewBody"></div></dialog>
 <nav id="drawer"><button id="newTask">+ New chat</button><button class="active" data-tab="chat">Chat</button><button data-tab="chats">All chats</button><button data-tab="files">Files</button><button data-tab="models">Models</button><button data-tab="terminal">Terminal</button><button data-tab="settings">Settings</button><hr style="width:100%;border:0;border-top:1px solid var(--line)"><button class="runProject">▶ Run project</button><button class="zipProject">⬇ Download ZIP</button><button class="shareProject">🔗 Share link</button><span class="grow"></span><button id="theme">Change theme</button><span class="muted">Version 1</span></nav>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -311,6 +315,7 @@ async function refreshChat() {
   try {
     const d = await call('/api/messages');
     setRunning(d.busy);
+    await autoContinue(d);
     if (d.storageError) notice(d.storageError);
     if (!d.busy) { since = 0; $('busy').textContent = ''; }
     const key = JSON.stringify([d.messages, d.busy]);
@@ -329,7 +334,19 @@ async function refreshChat() {
 }
 setInterval(() => { if (since) $('busy').textContent = 'Working for ' + span(Date.now() - since); }, 1000);
 // The message shows at once; the server copy replaces it when it arrives.
-let pending = null, lastAsk = 0;
+let pending = null, lastAsk = 0, wasBusy = false, autoLeft = 0;
+// Sends "continue" when the agent stops in the middle of tool work. Max 5 times per message, only while this page is open.
+async function autoContinue(d) {
+  const stopped = wasBusy && !d.busy;
+  wasBusy = d.busy;
+  if (!stopped || autoLeft < 1) return;
+  const turn = d.messages.slice(d.messages.map((m) => m.role).lastIndexOf('user') + 1);
+  const parts = turn.flatMap((m) => m.parts);
+  if (!parts.some((p) => p.type === 'tool') || turn.some((m) => m.error)) return;
+  if (parts.filter((p) => p.type === 'text').pop()?.text.includes('TASK_COMPLETE')) return;
+  autoLeft--;
+  await call('/api/chat', { message: 'You are the main agent and the task is not marked finished. Now: 1) read every sub-agent result and check the files it made; 2) see what is left in your plan; 3) do it, starting all independent jobs together as several task calls in this one reply. Do not just say Done. If everything is finished and checked, reply TASK_COMPLETE.' });
+}
 function drawPending() {
   if (!pending) return;
   const box = $('msgs');
@@ -341,6 +358,7 @@ $('send').onclick = guard(async () => {
   const text = $('prompt').value.trim();
   if (!text || running || pending) return;
   pending = { text, after: lastAsk };
+  autoLeft = 5;
   $('send').disabled = true;
   $('prompt').value = '';
   drawPending();
@@ -354,8 +372,8 @@ $('send').onclick = guard(async () => {
     throw e;
   } finally { $('send').disabled = running; }
 });
-$('newTask').onclick = guard(async () => { await call('/api/new', {}); setRunning(false); pending = null; lastAsk = 0; lastChat = ''; since = 0; $('msgs').textContent = ''; show('chat'); });
-$('stopTask').onclick = guard(async () => { await call('/api/abort', {}); });
+$('newTask').onclick = guard(async () => { await call('/api/new', {}); autoLeft = 0; wasBusy = false; setRunning(false); pending = null; lastAsk = 0; lastChat = ''; since = 0; $('msgs').textContent = ''; show('chat'); });
+$('stopTask').onclick = guard(async () => { autoLeft = 0; await call('/api/abort', {}); });
 const loadLive = guard(async () => {
   const box = $('liveList');
   box.textContent = 'Loading...';
@@ -365,13 +383,22 @@ const loadLive = guard(async () => {
     const b = el('button', 'item', c.title);
     b.append(el('div', 'muted', (c.busy ? 'Running. ' : '') + (c.current ? 'Open now. ' : '') + new Date(c.updated).toLocaleString()));
     b.onclick = guard(async () => {
-      await call('/api/open', { id: c.id });
+      autoLeft = 0; wasBusy = false; await call('/api/open', { id: c.id });
       setRunning(c.busy); pending = null; lastAsk = 0; lastChat = ''; since = 0; $('msgs').textContent = '';
       show('chat'); await refreshChat();
     });
-    box.append(b);
+    box.append(b, deleteButton(c.id));
   });
 });
+const deleteButton = (id) => {
+  const x = el('button', 'danger', 'Delete chat and its folder');
+  x.onclick = guard(async () => {
+    if (!confirm('Delete this chat and all its files?')) return;
+    await call('/api/chats/delete', { id });
+    lastChat = ''; $('msgs').textContent = ''; autoLeft = 0; loadLive(); loadChats();
+  });
+  return x;
+};
 const loadChats = guard(async () => {
   const list = $('chatList');
   $('reader').textContent = ''; list.textContent = 'Loading...';
@@ -388,7 +415,7 @@ const loadChats = guard(async () => {
       list.append(back);
       render($('reader'), JSON.parse(r.chat).map((m) => ({ role: m.role, parts: [{ type: 'text', text: m.text }] })), false);
     });
-    list.append(b);
+    list.append(b, deleteButton(c.id));
   });
 });
 
@@ -414,7 +441,9 @@ const loadFiles = guard(async () => {
     });
     const del = el('button', 'danger', 'Delete');
     del.onclick = guard(async () => { if (confirm('Delete ' + f.path + '?')) { await call('/api/files/delete', { path: f.path }); loadFiles(); } });
-    row.append(view, get, del);
+    const see = el('button', '', 'View');
+    see.onclick = guard(() => openFile(f));
+    row.append(see, view, get, del);
     card.append(el('div', 'name', f.path.replace(/^chats\/[^/]+\//, '') + '  (' + size(f.size) + ')'), row);
     return card;
   };
@@ -432,12 +461,25 @@ const loadFiles = guard(async () => {
     if (g && files.length) {
       const drop = el('button', 'danger', 'Delete this folder');
       drop.onclick = guard(async () => { if (confirm('Delete all files in ' + g + '?')) { await call('/api/files/delete', { path: g }); loadFiles(); } });
-      box.append(drop);
+      const zip = el('button', '', 'Download this folder (ZIP)');
+      zip.onclick = guard(() => zipFiles(files.map((f) => ({ ...f, name: f.path.slice(g.length + 1) })), g.split('/')[1]));
+      box.append(zip, drop);
     }
     list.append(box);
   });
 });
 $('reload').onclick = loadFiles;
+async function openFile(f) {
+  const url = '/api/files/raw?path=' + encodeURIComponent(f.path), body = $('viewBody');
+  let node;
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(f.path)) { node = el('img'); node.src = url; node.style.maxWidth = '100%'; }
+  else if (/\.(mp3|wav|ogg|m4a)$/i.test(f.path)) { node = el('audio'); node.src = url; node.controls = true; }
+  else if (/\.(mp4|webm)$/i.test(f.path)) { node = el('video'); node.src = url; node.controls = true; node.style.maxWidth = '100%'; }
+  else if (f.size > 500000 || /\.(apk|zip|jar|class|dex|so|keystore)$/i.test(f.path)) node = el('p', 'muted', 'This file cannot be shown here. Use Download.');
+  else { const r = await fetch(url); if (!r.ok) throw new Error('Could not open the file'); node = el('pre', '', await r.text()); node.style.maxHeight = 'none'; }
+  $('viewName').textContent = f.path; body.replaceChildren(node);
+  history.pushState({ view: 1 }, ''); $('viewer').showModal();
+}
 
 // Whole project: run it, or download it as one ZIP made in the browser.
 async function projectFiles() {
@@ -472,23 +514,23 @@ function makeZip(files) {
   const end = record(22, [[0, 0x06054b50], [8, files.length, 2], [10, files.length, 2], [12, indexSize], [16, at]]);
   return new Blob([...parts, ...index, end], { type: 'application/zip' });
 }
+async function zipFiles(list, name) {
+  if (!list.length) throw new Error('No files yet.');
+  const files = [];
+  for (const f of list) {
+    notice('Packing ' + (files.length + 1) + '/' + list.length, true);
+    const r = await fetch('/api/files/raw?path=' + encodeURIComponent(f.path));
+    if (!r.ok) throw new Error('Could not download ' + f.path);
+    files.push({ path: f.name, data: new Uint8Array(await r.arrayBuffer()) });
+  }
+  const a = el('a');
+  a.href = URL.createObjectURL(makeZip(files)); a.download = name + '.zip';
+  document.body.append(a); a.click(); a.remove();
+  notice('');
+}
 document.querySelectorAll('.zipProject').forEach((b) => b.onclick = guard(async () => {
-  const label = b.textContent;
   b.disabled = true;
-  try {
-    const list = await projectFiles();
-    if (!list.length) throw new Error('No files yet.');
-    const files = [];
-    for (const f of list) {
-      b.textContent = 'Packing ' + (files.length + 1) + '/' + list.length;
-      const r = await fetch('/api/files/raw?path=' + encodeURIComponent(f.path));
-      if (!r.ok) throw new Error('Could not download ' + f.path);
-      files.push({ path: f.name, data: new Uint8Array(await r.arrayBuffer()) });
-    }
-    const a = el('a');
-    a.href = URL.createObjectURL(makeZip(files)); a.download = 'project.zip';
-    document.body.append(a); a.click(); a.remove();
-  } finally { b.textContent = label; b.disabled = false; }
+  try { await zipFiles(await projectFiles(), 'project'); } finally { b.disabled = false; }
 }));
 const loadSharePass = guard(async () => {
   const d = await call('/api/share-password');
@@ -687,7 +729,9 @@ const loadStats = guard(async () => {
 $('statsReload').onclick = loadStats;
 $('statsReset').onclick = guard(async () => { if (confirm('Reset all counts?')) { await call('/api/model-stats/reset', {}); await loadStats(); } });
 
-function show(tab) {
+function show(tab, fromBack) {
+  const now = document.querySelector('section.active')?.id;
+  if (!fromBack && now !== tab) history.pushState({ tab }, '');
   document.querySelectorAll('section').forEach((n) => n.classList.toggle('active', n.id === tab));
   document.querySelectorAll('nav button').forEach((n) => n.classList.toggle('active', n.dataset.tab === tab));
   $('drawer').classList.remove('open');
@@ -699,6 +743,22 @@ function show(tab) {
 }
 document.querySelectorAll('nav .runProject, nav .shareProject').forEach((b) => b.addEventListener('click', () => $('drawer').classList.remove('open')));
 document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => show(b.dataset.tab));
+history.replaceState({ tab: 'chat' }, '');
+// Phone back: close what is open first, then go to the previous page.
+addEventListener('popstate', (e) => {
+  if ($('viewer').open) return $('viewer').close();
+  if ($('drawer').classList.contains('open')) { history.pushState({ tab: document.querySelector('section.active').id }, ''); return $('drawer').classList.remove('open'); }
+  show(e.state?.tab || 'chat', true);
+});
+$('viewClose').onclick = () => history.back();
+// Swipe right opens the menu, swipe left closes it.
+let touch;
+addEventListener('touchstart', (e) => { touch = e.target.closest('pre,input,textarea,dialog') ? null : e.touches[0]; }, { passive: true });
+addEventListener('touchend', (e) => {
+  if (!touch) return;
+  const x = e.changedTouches[0].clientX - touch.clientX, y = e.changedTouches[0].clientY - touch.clientY;
+  if (Math.abs(x) > 70 && Math.abs(y) < 50) $('drawer').classList.toggle('open', x > 0);
+}, { passive: true });
 $('menu').onclick = (e) => { e.stopPropagation(); $('drawer').classList.toggle('open'); };
 document.addEventListener('click', (e) => { if (!$('drawer').contains(e.target)) $('drawer').classList.remove('open'); });
 document.querySelectorAll('#chips button').forEach((b) => b.onclick = () => { $('prompt').value = b.textContent; $('prompt').focus(); });

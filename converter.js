@@ -17,7 +17,7 @@ function instructions(tools) {
     '<tool_call>\n{"name": "TOOL_NAME", "arguments": {...}}\n</tool_call>',
     "Rules:",
     "- The JSON must be valid. Escape newlines and quotes inside strings.",
-    "- Never invent a tool result. After a tool call, stop and wait for <tool_result>.",
+    "- Independent calls may go together: write several <tool_call> blocks one after another.\n- Never invent a tool result. After a tool call, stop and wait for <tool_result>.",
     "- Never only say what you will do. Call the tool.",
     "- When the task is finished, answer normally without any tool_call block.",
     "", ...list,

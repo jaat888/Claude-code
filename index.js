@@ -4,7 +4,7 @@ import DASHBOARD from "./dashboard.html";
 import { convert, testModel } from "./converter.js";
 import { runChain } from "./chain.js";
 import { Stats, stats } from "./stats.js";
-import { saveChat, oldChats } from "./history.js";
+import { saveChat, oldChats, deleteSaved } from "./history.js";
 import { publish, published, unpublish, serve, hasSharePassword, setSharePassword } from "./publish.js";
 
 const COOKIE = "oc_session";
@@ -21,9 +21,13 @@ const DEFAULTS = {
 const NARRATE = `
 
 ## Tell the user what you are doing
-- Before every tool call, write one or two short sentences in the same reply: what you just learned and what you will do next.
-- Then call the tool in that same reply. Never stop after only saying what you will do.
+- You may add one short note before a tool call, but the tool call must be in the same reply. Never stop after only saying what you will do.
 - Write these notes in any language you work best in; English is fine. Keep them short so the work stays the priority.
+- After a sub-agent returns, check its result yourself and go straight on to the next step. Never answer only "Done".
+- To save time, split big work into 2 or 3 independent parts (separate files) and start them as several task calls in the SAME reply, so they run in parallel. Do not start them one by one. Do small jobs yourself.
+- Also call independent tools (reading several files, several searches) together in one reply.
+- Do not read the same file again without a reason. Keep command output short.
+- Only when a task that needed tools is fully finished and checked (or you must ask the user), end with a line saying what was done and then TASK_COMPLETE.
 - Web projects must work when index.html is opened as static files, without a server.
 - Wrap localStorage in try/catch; previews and shared links block it.
 - When the task is finished, tell the user to press "Run project" to try it, "Download ZIP" to get all files and "Share link" to give it to others.
@@ -89,6 +93,7 @@ async function route(request, env) {
     case "POST /api/new": return newTask(env);
     case "GET /api/sessions": return sessions(env);
     case "POST /api/open": await env.AGENT_KV.put("session", String((await body()).id)); return json({ ok: true });
+    case "POST /api/chats/delete": return deleteChat(env, String((await body()).id));
     case "GET /api/files": return listFiles(env);
     case "GET /api/model-stats": return json((await stats(env)) || { error: "Stats are not set up. Upload wrangler.toml and stats.js." });
     case "POST /api/model-stats/reset": return json((await stats(env, "DELETE")) || { error: "Stats are not set up." });
@@ -513,6 +518,22 @@ async function sessions(env) {
 async function abort(env) {
   const id = await env.AGENT_KV.get("session");
   if (id) await oc(env, `/session/${id}/abort`, {});
+  return json({ ok: true });
+}
+
+// Deletes the chat, its saved copy and its own folder.
+async function deleteChat(env, id) {
+  if (!/^[\w-]+$/.test(id)) return json({ error: "Bad chat id" }, 400);
+  const r = await space(env, `/control/opencode/session/${id}`, { method: "DELETE" }).catch(() => null);
+  if (!r || (!r.ok && r.status !== 404)) return json({ error: "Turn the agent on, then delete the chat." }, 409);
+  const folder = await env.AGENT_KV.get(`folder:${id}`);
+  if (folder) {
+    const f = await relayJson(env, "/control/files/delete", { path: folder });
+    if (!f.ok && f.status !== 404) return json({ error: "Chat removed, but its folder could not be deleted. Try again." }, 502);
+    await env.AGENT_KV.delete(`folder:${id}`);
+  }
+  await deleteSaved(env, id).catch(() => {});
+  if ((await env.AGENT_KV.get("session")) === id) await env.AGENT_KV.delete("session");
   return json({ ok: true });
 }
 
