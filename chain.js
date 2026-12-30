@@ -25,14 +25,16 @@ export function repairArgs(raw) {
 }
 
 // MiniMax M3.1 always thinks and uses "max" effort if none is given, which is slow.
-export const isM31 = (model) => /minimax[-_ ]?m3[._-]1/i.test(model || "");
-// The "vireonix" router sends tool requests to M3.1, so it gets the same effort setting.
-export const wantsEffort = (model) => isM31(model) || /^vireonix$/i.test(model || "");
+// This setup runs MiniMax M3.1 Flash whatever name the provider gives it
+// ("auto", "vireonix" and so on), so its settings always apply.
+export const isM31 = () => true;
+export const wantsEffort = () => true;
 
 async function send(p, body) {
   const data = { ...body, model: p.model };
-  if (wantsEffort(p.model)) data.reasoning_effort = "high";
-  if (p.toolMode === "prompt") {
+  if (wantsEffort(p.model)) data.reasoning_effort = p.effort || "high";
+  // M3.1 has its own tool calls. Prompt mode would also throw away its reasoning.
+  if (p.toolMode === "prompt" && !isM31(p.model)) {
     return convert(p, new Request("https://local", { method: "POST", body: JSON.stringify(data) }));
   }
   delete data.stream_options;

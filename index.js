@@ -20,14 +20,14 @@ const DEFAULTS = {
 // Added to the agent rules so the user can follow the work as it happens.
 const NARRATE = `
 
-## Long tasks
-This is a very lengthy task. Make full use of the available context window. Complete each part thoroughly before continuing, and avoid exhausting tokens before the task is complete.
-
 ## How to work
 - The user is on a phone and can only judge the finished app, so a build that passes is not enough: it must show and work.
 - List the features in features.json with a test for each. Build a starting frame, then one feature at a time. Mark it passed only after its test really passed.
 - Before a tool call, write one short line, then make the call in the same reply.
-- You write the code. Sub-agents only read, search or review.
+- features.json is JSON. Read it again before each new feature. Never delete or rewrite a feature or test to make it pass.
+- Do all the work yourself; there are no sub-agents.
+- Common apps (alarm, calculator, todo): do not research, build. Otherwise search only for what blocks you.
+- After an error, read it, change one thing, run again.
 
 ## Check the screen
 - Web: agent-browser open, snapshot -i, click, snapshot again. Install once if missing: npm install -g agent-browser && agent-browser install --with-deps
@@ -254,7 +254,7 @@ async function llmProxy(request, env, url) {
     const backups = s.backups.map((b) => ({ ...b, type: "openai", key: keys[b.id] }));
     // The Space model is the last one in line.
     const ready = [main, ...backups, spaceModel(env, s)].filter((p) => p.on && p.baseUrl && p.model && p.key);
-    return runChain(env.AGENT_KV, ready, s.skip, await request.json(), (data) => stats(env, "POST", data));
+    return runChain(env.AGENT_KV, ready.map((p) => ({ ...p, effort: env.REASONING_EFFORT })), s.skip, await request.json(), (data) => stats(env, "POST", data));
   }
   if (s.toolMode === "prompt" && rest === "/chat/completions") {
     try {
@@ -372,11 +372,13 @@ async function buildStart(env, url) {
     share: "disabled",
     permission: {
       "*": "allow", question: "deny",
+      task: "deny", doom_loop: "deny",
       bash: allow(s.allowShell), edit: allow(s.allowEdit),
       webfetch: allow(s.allowWeb), websearch: allow(s.allowWeb),
     },
-    // Summarise only when the chat is nearly full. Keep old tool output and all tools for a strong model.
-    compaction: { auto: true, prune: !wantsEffort(s.model) },
+    // Drop old tool output and cap new output, so the context does not fill with logs and web pages.
+    compaction: { auto: true, prune: true },
+    tool_output: { max_lines: 400, max_bytes: 16384 },
     tools: wantsEffort(s.model) ? {} : { todowrite: false, todoread: false, patch: false },
     // Up to date library documentation. Only when web access is allowed.
     mcp: s.allowWeb ? { context7: { type: "remote", url: "https://mcp.context7.com/mcp", enabled: true } } : {},
@@ -384,8 +386,11 @@ async function buildStart(env, url) {
       mymodel: {
         npm: s.type === "anthropic" && s.toolMode === "native" ? "@ai-sdk/anthropic" : "@ai-sdk/openai-compatible",
         name: "My model",
-        options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env) },
-        models: { [s.model]: { name: s.model, tool_call: true, limit: wantsEffort(s.model) ? { context: 200000, output: 32000 } : { context: 64000, output: 16000 } } },
+        // Long code replies arrive in one piece, so wait up to 30 minutes instead of giving up early.
+        options: { baseURL: `${url.origin}/llm/v1`, apiKey: await llmToken(env), timeout: 1800000 },
+        models: { [s.model]: { name: s.model, tool_call: true,
+          // Send the earlier reasoning back to the model on the next turn.
+          ...(wantsEffort(s.model) && { reasoning: true, interleaved: { field: "reasoning_content" } }), limit: wantsEffort(s.model) ? { context: 100000, output: 32000 } : { context: 64000, output: 16000 } } },
       },
     },
   };
